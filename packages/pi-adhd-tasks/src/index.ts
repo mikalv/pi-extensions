@@ -347,17 +347,24 @@ export default function (pi: ExtensionAPI) {
 		};
 	});
 
-	watchTasksDirectory();
+	watchTasksDirectory(pi);
 }
 
 let watcherTimer: ReturnType<typeof setTimeout> | undefined;
-function watchTasksDirectory(): void {
+function watchTasksDirectory(pi: ExtensionAPI): void {
 	try {
-		watch(TASKS_DIR, { recursive: true }, () => {
+		// An active watcher keeps the event loop alive, which stops `pi -p` runs from ever exiting.
+		const watcher = watch(TASKS_DIR, { recursive: true }, () => {
 			clearTimeout(watcherTimer);
 			watcherTimer = setTimeout(() => {
 				detectExternalTaskChange();
 			}, 50);
+			watcherTimer.unref?.();
+		});
+		watcher.unref?.();
+		pi.on("session_shutdown", () => {
+			clearTimeout(watcherTimer);
+			watcher.close();
 		});
 	} catch {
 		// Directory may not exist yet; the snapshot reader tolerates missing files.
