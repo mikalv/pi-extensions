@@ -28,6 +28,7 @@
     "effect": "4.0.0-beta.48",
     "heic-decode": "^2.1.0",
     "open": "^10.2.0",
+    "picocolors": "^1.1.1",
     "radix-ui": "^1.6.7",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
@@ -70,7 +71,7 @@
       "./packages/notify/extensions/index.ts",
       "./packages/pi-prism/src/index.ts",
       "./packages/powerline-footer/index.ts",
-      "./packages/provider-retry-proxy/dist/index.js",
+      "./packages/provider-retry-proxy/src/index.js",
       "./packages/prune-context/extensions",
       "./packages/scheduler/index.ts",
       "./packages/session-recap/index.ts",
@@ -98,7 +99,7 @@
       "./packages/pi-project-setup/src/index.ts",
       "./packages/pi-mcp-adapter/index.ts",
       "./packages/pi-permission-system/src/index.ts",
-      "./packages/pi-theme-switcher/dist/index.js"
+      "./packages/pi-theme-switcher/index.ts"
     ],
     "skills": [
       "./packages/mm-elixir/packages/extension/skills",
