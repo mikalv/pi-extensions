@@ -124,6 +124,12 @@ export class ExaMcpClient {
 			headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
 			body: JSON.stringify(body),
 			signal: withTimeout(signal, 60000),
+		}).catch((error: unknown) => {
+			// The raw abort says only "The operation timed out", naming neither provider nor budget.
+			if (error instanceof Error && error.name === "TimeoutError") {
+				throw new Error(`Exa MCP request timed out after 60000ms: ${this.baseUrl}`);
+			}
+			throw error;
 		});
 		const responseBody = await response.text();
 		if (!response.ok) throw new Error(`Exa MCP request failed (${response.status}): ${responseBody.slice(0, 500) || response.statusText}`);

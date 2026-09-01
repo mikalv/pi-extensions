@@ -371,11 +371,18 @@ export class McpServerManager {
     }
 
     const toolsRevision = expectedConnection.toolsRevision ?? 0;
-    const refreshSignal = combineAbortSignals(healthOptions.signal, AbortSignal.timeout(timeout));
+    const refreshTimeout = AbortSignal.timeout(timeout);
+    const refreshSignal = combineAbortSignals(healthOptions.signal, refreshTimeout);
     const tools = await this.fetchAllTools(expectedConnection.client, {
       ...healthOptions,
       ...(refreshSignal ? { signal: refreshSignal } : {}),
       cacheMode: "refresh",
+    }).catch((error: unknown) => {
+      // A raw abort says only "The operation timed out", naming neither the server nor the budget.
+      if (refreshTimeout.aborted) {
+        throw new Error(`MCP server "${name}" tool refresh timed out after ${timeout}ms`);
+      }
+      throw error;
     });
     throwIfAborted(ownedSignal);
 

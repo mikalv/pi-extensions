@@ -59,6 +59,12 @@ export async function fetchKiloModels(): Promise<KiloModelsResponse> {
   const res = await fetch(KILO_MODELS_URL, {
     headers: { "Content-Type": "application/json" },
     signal: AbortSignal.timeout(10_000),
+  }).catch((error: unknown) => {
+    // The raw abort says only "The operation timed out", naming neither the URL nor the budget.
+    if (error instanceof Error && error.name === "TimeoutError") {
+      throw new Error(`Kilo models fetch timed out after 10000ms: ${KILO_MODELS_URL}`);
+    }
+    throw error;
   });
   if (!res.ok) throw new Error(`Kilo models fetch failed: ${res.status}`);
   return (await res.json()) as KiloModelsResponse;

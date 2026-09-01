@@ -241,6 +241,12 @@ async function runSearch(
       }
     }
     if (lastResponse) return lastResponse;
+    if (lastError instanceof Error && lastError.name === "TimeoutError") {
+      // The raw abort says only "The operation timed out", naming neither tier nor budget.
+      throw new Error(
+        `Gemini search timed out after ${timeoutMs}ms on the ${serviceTier} tier (${MAX_RETRIES + 1} attempts)`,
+      );
+    }
     throw lastError;
   };
 

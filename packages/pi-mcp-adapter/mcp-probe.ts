@@ -155,10 +155,21 @@ async function classifyResponse(response: Response, strategy: ProbeStrategy): Pr
 }
 
 async function probe(url: string | URL, strategy: ProbeStrategy): Promise<ProbeResult> {
-  const response = await fetch(url, {
-    ...strategy.request,
-    signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
-  });
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      ...strategy.request,
+      signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+    });
+  } catch (error) {
+    // AbortSignal.timeout reports only "The operation timed out", naming neither endpoint nor budget.
+    if (error instanceof Error && error.name === "TimeoutError") {
+      throw new Error(
+        `MCP ${strategy.kind} probe of ${String(url)} timed out after ${PROBE_TIMEOUT_MS}ms`,
+      );
+    }
+    throw error;
+  }
   return { response, outcome: await classifyResponse(response, strategy) };
 }
 

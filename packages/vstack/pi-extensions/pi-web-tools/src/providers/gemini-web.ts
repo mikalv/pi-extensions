@@ -110,7 +110,13 @@ export class GeminiWebClient {
 		const timeoutMs = options.timeoutMs ?? 120000;
 		const signal = withTimeout(options.signal, timeoutMs);
 		const cookieHeader = buildCookieHeader(this.cookies);
-		const accessToken = await fetchAccessToken(this.fetchImpl, cookieHeader, signal);
+		const accessToken = await fetchAccessToken(this.fetchImpl, cookieHeader, signal).catch((error: unknown) => {
+			// The raw abort says only "The operation timed out", naming neither phase nor budget.
+			if (error instanceof Error && error.name === "TimeoutError") {
+				throw new Error(`Gemini Web authentication timed out after ${timeoutMs}ms`);
+			}
+			throw error;
+		});
 		const params = new URLSearchParams();
 		params.set("at", accessToken);
 		params.set("f.req", buildFReq(prompt));
@@ -127,6 +133,11 @@ export class GeminiWebClient {
 			},
 			body: params.toString(),
 			signal,
+		}).catch((error: unknown) => {
+			if (error instanceof Error && error.name === "TimeoutError") {
+				throw new Error(`Gemini Web request timed out after ${timeoutMs}ms`);
+			}
+			throw error;
 		});
 		const rawText = await res.text();
 		if (!res.ok) throw new Error(`Gemini Web request failed (${res.status})`);
