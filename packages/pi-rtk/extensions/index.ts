@@ -85,7 +85,7 @@ async function ensureRtkAvailableForRewrite(pi: ExtensionAPI, ctx: ExtensionCont
   return checkRtkAvailable(pi, ctx);
 }
 
-async function rewriteCommand(pi: ExtensionAPI, command: string, signal?: AbortSignal, ctx: ExtensionContext): Promise<string | null> {
+async function rewriteCommand(pi: ExtensionAPI, command: string, ctx: ExtensionContext, signal?: AbortSignal): Promise<string | null> {
   if (!(await ensureRtkAvailableForRewrite(pi, ctx))) return null;
 
   const result = await pi.exec("rtk", ["rewrite", command], {
@@ -123,6 +123,17 @@ const SCRIPT_COMMAND_RE = /^(?:(?:\/[\w/.-]+)?\b(?:node|python|python3|ruby|perl
 function isEvalCommand(command: string): boolean {
   return SCRIPT_COMMAND_RE.test(command.trim());
 }
+
+// RTK's `ls` drops owner, group, link count and mtime; its `wc` shortens paths to basenames and
+// relabels the total. Rewriting these answers a different question than the one that was asked.
+function losesInformation(command: string): boolean {
+  const [head = "", ...rest] = command.trim().split(/\s+/);
+  const name = head.split("/").pop() ?? "";
+  if (name === "wc") return true;
+  if (name === "ls") return rest.some((token) => /^-\w*l/.test(token) || token === "--long");
+  return false;
+}
+
 function isSafeRewrite(original: string, rewritten: string): boolean {
   // Never rewrite inline script commands — RTK can't transform arbitrary code
   if (isEvalCommand(original) || isEvalCommand(rewritten)) return false;
@@ -134,11 +145,12 @@ function isSafeRewrite(original: string, rewritten: string): boolean {
   return o === n && !/[|><;&`]/.test(rewritten);
 }
 
-async function maybeRewriteCommand(pi: ExtensionAPI, command: string, signal?: AbortSignal, ctx: ExtensionContext): Promise<string | null> {
+async function maybeRewriteCommand(pi: ExtensionAPI, command: string, ctx: ExtensionContext, signal?: AbortSignal): Promise<string | null> {
   if (!rewritingEnabled()) return null;
   if (typeof command !== "string" || command.trim() === "") return null;
   if (command.trimStart().startsWith("rtk ")) return null;
-  const rewritten = await rewriteCommand(pi, command, signal, ctx);
+  if (losesInformation(command)) return null;
+  const rewritten = await rewriteCommand(pi, command, ctx, signal);
   if (rewritten && rewritten !== command && !isSafeRewrite(command, rewritten)) return null;
   return rewritten;
 }
@@ -217,7 +229,7 @@ export default function piRtkExtension(pi: ExtensionAPI) {
       if (!isToolCallEventType("bash", event)) return;
 
       const originalCommand = event.input.command;
-      const rewritten = await maybeRewriteCommand(pi, originalCommand, ctx.signal, ctx);
+      const rewritten = await maybeRewriteCommand(pi, originalCommand, ctx, ctx.signal);
       if (rewritten && rewritten !== originalCommand) {
         // Notify when a command is rewritten so the model sees the discrepancy
         if (ctx.hasUI) {
@@ -237,7 +249,7 @@ export default function piRtkExtension(pi: ExtensionAPI) {
       updateStatus(ctx);
       if (event.excludeFromContext) return;
 
-      const rewritten = await maybeRewriteCommand(pi, event.command, ctx.signal, ctx);
+      const rewritten = await maybeRewriteCommand(pi, event.command, ctx, ctx.signal);
       if (!rewritten || rewritten === event.command) return;
       return {
         operations: {
