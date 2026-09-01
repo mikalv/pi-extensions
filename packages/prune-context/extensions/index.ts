@@ -20,7 +20,6 @@ import { installToolResultCrop } from "./crop.ts";
 import { extractStateCatalog, formatStateCatalog } from "./extract-state.ts";
 import { formatSummary } from "./format.ts";
 import { extractFiles, type MessageLike, pruneMessages } from "./prune.ts";
-import { installRtkRewrite } from "./rtk.ts";
 import { recallTool } from "./tool.ts";
 
 /** /prune 命令的 customInstructions 标记，用于在钩子中识别来源。 */
@@ -213,7 +212,6 @@ export default function (pi: ExtensionAPI) {
   });
 
   // Cheap-context ingestion / mid-session reclaim (from nmem-adjacent insp ports)
-  installRtkRewrite(pi);
   installToolResultCrop(pi);
   installContextTrim(pi);
 }
