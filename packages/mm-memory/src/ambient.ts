@@ -155,6 +155,12 @@ async function flush(ctx: ExtensionContext, reason: string): Promise<void> {
 	const key = sessionKey(ctx);
 	const state = syncStates.get(key) || {};
 	syncStates.set(key, state);
+	// A hard flush supersedes a pending debounce; leaving it armed lets it fire against a ctx that
+	// the session replacement already invalidated.
+	if (state.timer) {
+		clearTimeout(state.timer);
+		state.timer = undefined;
+	}
 	if (state.inFlight) {
 		state.pending = true;
 		await state.inFlight;
@@ -178,8 +184,15 @@ function scheduleFlush(ctx: ExtensionContext, reason: string): void {
 	if (state.timer) clearTimeout(state.timer);
 	state.timer = setTimeout(() => {
 		state.timer = undefined;
-		void flush(ctx, reason);
+		try {
+			void flush(ctx, reason).catch(() => {});
+		} catch {
+			// ctx is stale after a session replacement. sessionKey throws synchronously here, and an
+			// uncaught throw in a detached timer takes the whole process down; -p runs died this way.
+		}
 	}, FLUSH_DELAY_MS);
+	// A debounce still in flight must not keep a non-interactive run alive after it is done.
+	state.timer.unref?.();
 }
 
 /** Short always-on guidance (nmem pattern: guidance ≠ optional inject). */
