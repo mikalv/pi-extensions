@@ -412,6 +412,35 @@ describe("Pluggable Runtime Adapters", () => {
       expect(record.status).toBe("failed");
       expect(record.error).toBe("Subprocess exited with code 7");
     });
+
+    it("leads with the child's own error instead of installer chatter", async () => {
+      const stderr = [
+        "npm warn deprecated prebuild-install@7.1.3: No longer maintained.",
+        "added 382 packages, and audited 383 packages in 11s",
+        "npm warn install-scripts 9 packages had install scripts blocked",
+        "Error: Failed to load extension /repo/packages/scheduler/index.ts: Cannot find module croner",
+      ].join("\n");
+      const runner = new SubprocessRunner({
+        spawnFn: async () => ({ stdout: "", stderr, exitCode: 1 }),
+      });
+
+      const record = await runner.execute(baseAgent, baseOptions);
+
+      expect(record.status).toBe("failed");
+      expect(record.error).toContain("Failed to load extension");
+      expect(record.error).toContain("code 1");
+      expect(record.error).not.toContain("npm warn");
+    });
+
+    it("skips npm lines when nothing in stderr looks like an error", async () => {
+      const runner = new SubprocessRunner({
+        spawnFn: async () => ({ stdout: "", stderr: "npm warn config foo\nthe child gave up", exitCode: 3 }),
+      });
+
+      const record = await runner.execute(baseAgent, baseOptions);
+
+      expect(record.error).toBe("Subprocess exited with code 3: the child gave up");
+    });
   });
 
   describe("External CLI Runners (Claude, Codex, Gemini, Copilot)", () => {

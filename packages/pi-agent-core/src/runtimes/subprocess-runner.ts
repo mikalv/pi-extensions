@@ -28,6 +28,22 @@ export interface ParsedStreamResult {
   error?: string;
 }
 
+/**
+ * Picks the lines that explain a failure out of stderr. A child's stderr often opens with npm or
+ * installer chatter, so reporting it verbatim buries the reason the run actually failed.
+ */
+function summarizeChildFailure(stderr: string, exitCode: number): string {
+  const lines = stderr.split("\n").map((line) => line.trim()).filter(Boolean);
+  const diagnostics = lines.filter((line) =>
+    /^(Error|Failed|Fatal|TypeError|ReferenceError|SyntaxError|Cannot)\b/.test(line),
+  );
+  const picked = diagnostics.length > 0 ? diagnostics : lines.filter((line) => !/^npm\s/.test(line));
+  const base = `Subprocess exited with code ${exitCode}`;
+  if (picked.length === 0) return base;
+  const more = picked.length > 5 ? `\n(+${picked.length - 5} more stderr lines)` : "";
+  return `${base}: ${picked.slice(0, 5).join("\n")}${more}`;
+}
+
 export class SubprocessRunner implements AgentRunner {
   readonly runtime = "pi-subprocess" as const;
   private binaryPath: string;
@@ -400,8 +416,7 @@ export class SubprocessRunner implements AgentRunner {
         record.status = "failed";
         record.error =
           parsed.error ||
-          spawnRes.stderr.trim() ||
-          `Subprocess exited with code ${spawnRes.exitCode}`;
+          summarizeChildFailure(spawnRes.stderr, spawnRes.exitCode);
       } else {
         record.status = "completed";
       }
