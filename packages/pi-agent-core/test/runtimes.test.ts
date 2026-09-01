@@ -212,7 +212,7 @@ describe("Pluggable Runtime Adapters", () => {
       expect(args).toContain("--mode");
       expect(args).toContain("json");
       expect(args).toContain("-p");
-      expect(args).toContain("--models");
+      expect(args).toContain("--model");
       expect(args).toContain("zai/glm-5.2");
       expect(args).toContain("--thinking");
       expect(args).toContain("high");
@@ -232,6 +232,24 @@ describe("Pluggable Runtime Adapters", () => {
       expect(env.PI_SUBAGENT_DEPTH).toBe("3");
       expect(env.PI_PARENT_RUN_ID).toBe("parent_xyz");
       expect(env.PI_RECURSION_DEPTH_HEADER).toBe("Depth: 3/10");
+    });
+
+    it("points the child at the parent session so approval prompts can be forwarded", () => {
+      const runner = new SubprocessRunner();
+      const env = runner.buildEnv(baseAgent, { ...baseOptions, sessionId: "session_abc" });
+
+      expect(env.PI_SUBAGENT_PARENT_SESSION).toBe("session_abc");
+    });
+
+    it("lets an explicit parent session in options.env win over the caller's session id", () => {
+      const runner = new SubprocessRunner();
+      const env = runner.buildEnv(baseAgent, {
+        ...baseOptions,
+        sessionId: "session_abc",
+        env: { PI_SUBAGENT_PARENT_SESSION: "session_override" },
+      });
+
+      expect(env.PI_SUBAGENT_PARENT_SESSION).toBe("session_override");
     });
 
     it("parses streaming JSON events from subprocess output", () => {
@@ -295,6 +313,104 @@ describe("Pluggable Runtime Adapters", () => {
       expect(record.output).toBe("Subprocess executed successfully");
       expect(record.tokens.total).toBe(280);
       expect(record.turns).toBe(3);
+    });
+  });
+
+  describe("SubprocessRunner against the real pi --mode json protocol", () => {
+    // Shapes captured from `pi --mode json --no-session -p ...`. The synthetic events used above
+    // ("message", "done", "tool_call") are not emitted by pi and never were.
+    const assistantMessage = {
+      role: "assistant",
+      content: [
+        { type: "thinking", thinking: "The user wants DONE." },
+        { type: "text", text: "DONE" },
+      ],
+      usage: { input: 7832, output: 51, cacheRead: 17792, cacheWrite: 0, totalTokens: 25675 },
+    };
+
+    const realStream = [
+      JSON.stringify({ type: "session", version: 3, id: "01a05a09" }),
+      JSON.stringify({ type: "agent_start" }),
+      JSON.stringify({ type: "turn_start" }),
+      JSON.stringify({
+        type: "tool_execution_start",
+        toolCallId: "call_7f78",
+        toolName: "read",
+        args: { path: "package.json" },
+      }),
+      JSON.stringify({
+        type: "tool_execution_end",
+        toolCallId: "call_7f78",
+        toolName: "read",
+        result: { content: [{ type: "text", text: "{}" }] },
+        isError: false,
+      }),
+      JSON.stringify({ type: "message_end", message: assistantMessage }),
+      JSON.stringify({ type: "turn_end", message: assistantMessage }),
+      JSON.stringify({ type: "agent_end", messages: [assistantMessage] }),
+      JSON.stringify({ type: "agent_settled" }),
+    ].join("\n");
+
+    it("returns the assistant's text as output, not the whole event stream", () => {
+      const runner = new SubprocessRunner();
+      const result = runner.parseStreamOutput(realStream);
+
+      expect(result.output).toBe("DONE");
+      expect(result.output).not.toContain("agent_settled");
+    });
+
+    it("reports the usage the child actually reported", () => {
+      const runner = new SubprocessRunner();
+      const result = runner.parseStreamOutput(realStream);
+
+      expect(result.tokens.input).toBe(7832);
+      expect(result.tokens.output).toBe(51);
+      expect(result.tokens.cacheRead).toBe(17792);
+      expect(result.tokens.total).toBe(7883);
+    });
+
+    it("records tool calls with their results", () => {
+      const runner = new SubprocessRunner();
+      const result = runner.parseStreamOutput(realStream);
+
+      expect(result.toolCalls?.length).toBe(1);
+      expect(result.toolCalls?.[0].tool).toBe("read");
+      expect(result.toolCalls?.[0].args).toEqual({ path: "package.json" });
+      expect(result.toolCalls?.[0].result).toBeDefined();
+    });
+
+    it("excludes thinking blocks from the output", () => {
+      const runner = new SubprocessRunner();
+      const result = runner.parseStreamOutput(realStream);
+
+      expect(result.output).not.toContain("The user wants DONE");
+    });
+
+    it("selects the model with --model, the flag that selects a model", () => {
+      const runner = new SubprocessRunner();
+      const args = runner.buildArgs({ ...baseAgent, model: "zai/glm-5.2" }, baseOptions);
+
+      expect(args).toContain("--model");
+      expect(args).not.toContain("--models");
+      expect(args[args.indexOf("--model") + 1]).toBe("zai/glm-5.2");
+    });
+
+    it("omits --thinking for a boolean, which is not a thinking level", () => {
+      const runner = new SubprocessRunner();
+      const args = runner.buildArgs({ ...baseAgent, thinking: true }, baseOptions);
+
+      expect(args).not.toContain("--thinking");
+    });
+
+    it("keeps the exit code in the error when the child says nothing on stderr", async () => {
+      const runner = new SubprocessRunner({
+        spawnFn: async () => ({ stdout: "", stderr: "", exitCode: 7 }),
+      });
+
+      const record = await runner.execute(baseAgent, baseOptions);
+
+      expect(record.status).toBe("failed");
+      expect(record.error).toBe("Subprocess exited with code 7");
     });
   });
 

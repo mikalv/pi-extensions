@@ -56,12 +56,13 @@ export class SubprocessRunner implements AgentRunner {
 
     const model = options.model ?? agent.model;
     if (model) {
-      args.push("--models", model);
+      args.push("--model", model);
     }
 
+    // --thinking takes a level name. A boolean has no level, and pi rejects it with a warning.
     const thinking = options.thinking ?? agent.thinking;
-    if (thinking !== undefined) {
-      args.push("--thinking", String(thinking));
+    if (typeof thinking === "string" && thinking.length > 0) {
+      args.push("--thinking", thinking);
     }
 
     const tools = options.tools ?? agent.tools;
@@ -98,7 +99,36 @@ export class SubprocessRunner implements AgentRunner {
       env.PI_AGENT_NAME = agent.name;
     }
 
+    // The permission system forwards the child's approval prompts to this session id. Without it
+    // every approval-gated tool call inside the subagent is denied instead of asked.
+    const parentSession =
+      options.env?.PI_SUBAGENT_PARENT_SESSION ?? options.sessionId ?? process.env.PI_SESSION_ID;
+    if (parentSession) {
+      env.PI_SUBAGENT_PARENT_SESSION = parentSession;
+    }
+
     return env;
+  }
+
+  /** Text of an assistant message, excluding thinking blocks. */
+  private assistantText(message: unknown): string | undefined {
+    if (!message || typeof message !== "object") return undefined;
+    const record = message as Record<string, unknown>;
+    if (record.role !== "assistant") return undefined;
+    if (typeof record.content === "string") {
+      return record.content.trim() || undefined;
+    }
+    if (!Array.isArray(record.content)) return undefined;
+
+    const text = record.content
+      .filter(
+        (part): part is Record<string, unknown> =>
+          typeof part === "object" && part !== null && (part as Record<string, unknown>).type === "text"
+      )
+      .map((part) => String(part.text ?? ""))
+      .join("")
+      .trim();
+    return text || undefined;
   }
 
   parseStreamOutput(
@@ -113,6 +143,7 @@ export class SubprocessRunner implements AgentRunner {
     let cacheRead = 0;
     let cacheWrite = 0;
     const toolCalls: ToolCallRecord[] = [];
+    const toolCallsById = new Map<string, ToolCallRecord>();
     let isStructured = false;
     let error: string | undefined;
     let verdict: string | undefined;
@@ -128,6 +159,50 @@ export class SubprocessRunner implements AgentRunner {
 
         if (ev.type === "turn_start" || ev.type === "turn") {
           turns = typeof ev.turn === "number" ? ev.turn : turns + 1;
+        } else if (ev.type === "message_end" || ev.type === "turn_end") {
+          // pi's real protocol: the assistant message and its usage arrive under `message`.
+          const text = this.assistantText(ev.message);
+          if (text) {
+            output = text;
+          }
+          const message = ev.message as Record<string, unknown> | undefined;
+          const usage = message?.usage;
+          if (usage && typeof usage === "object") {
+            const u = usage as Record<string, number>;
+            if (typeof u.input === "number") inputTokens = u.input;
+            if (typeof u.output === "number") outputTokens = u.output;
+            if (typeof u.cacheRead === "number") cacheRead = u.cacheRead;
+            if (typeof u.cacheWrite === "number") cacheWrite = u.cacheWrite;
+          }
+        } else if (ev.type === "agent_end") {
+          if (Array.isArray(ev.messages)) {
+            for (const message of ev.messages) {
+              const text = this.assistantText(message);
+              if (text) output = text;
+            }
+          }
+        } else if (ev.type === "tool_execution_start") {
+          const call: ToolCallRecord = {
+            tool: String(ev.toolName ?? "unknown"),
+            args: ev.args,
+            timestamp: Date.now(),
+          };
+          toolCalls.push(call);
+          if (typeof ev.toolCallId === "string") {
+            toolCallsById.set(ev.toolCallId, call);
+          }
+        } else if (ev.type === "tool_execution_end") {
+          const call =
+            typeof ev.toolCallId === "string" ? toolCallsById.get(ev.toolCallId) : undefined;
+          if (call) {
+            call.result = ev.result;
+          } else {
+            toolCalls.push({
+              tool: String(ev.toolName ?? "unknown"),
+              result: ev.result,
+              timestamp: Date.now(),
+            });
+          }
         } else if (ev.type === "message" || ev.type === "assistant") {
           const content = typeof ev.content === "string" ? ev.content : "";
           if (content) {
@@ -324,8 +399,8 @@ export class SubprocessRunner implements AgentRunner {
       if (spawnRes.exitCode !== 0 || parsed.error) {
         record.status = "failed";
         record.error =
-          parsed.error ??
-          spawnRes.stderr.trim() ??
+          parsed.error ||
+          spawnRes.stderr.trim() ||
           `Subprocess exited with code ${spawnRes.exitCode}`;
       } else {
         record.status = "completed";
