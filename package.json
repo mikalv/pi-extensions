@@ -71,7 +71,6 @@
       "./packages/notify/extensions/index.ts",
       "./packages/pi-prism/src/index.ts",
       "./packages/powerline-footer/index.ts",
-      "./packages/provider-retry-proxy/src/index.js",
       "./packages/prune-context/extensions",
       "./packages/scheduler/index.ts",
       "./packages/session-recap/index.ts",
