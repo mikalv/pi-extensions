@@ -1,5 +1,10 @@
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { loadExtensionCatalog, type LoadCatalogOptions } from "./catalog.js";
+import {
+  PERMISSION_BUNDLES,
+  applyPermissionBundles,
+  getProjectPermissionConfigPath,
+} from "./permissions.js";
 import { getPreset, listPresets } from "./presets.js";
 import type { ExtensionItem } from "./types.js";
 import { openSetupDialog, type SetupDialogOptions } from "./ui/index.js";
@@ -15,6 +20,7 @@ import {
 } from "./writer.js";
 
 export * from "./types.js";
+export * from "./permissions.js";
 export * from "./presets.js";
 export * from "./catalog.js";
 export * from "./writer.js";
@@ -357,6 +363,76 @@ export async function handleSetupCommand(
 }
 
 /**
+ * Handle slash command invocation for /setup-permissions.
+ *
+ * Writes the project-scoped policy that pi-permission-system reads, so pre-approved commands live
+ * with the repo instead of in the global config.
+ */
+export async function handlePermissionsCommand(
+  args: string,
+  ctx: {
+    hasUI?: boolean;
+    ui?: any;
+    cwd?: string;
+  },
+  options?: PiProjectSetupOptions,
+): Promise<string> {
+  const cwd = options?.cwd ?? ctx.cwd ?? process.cwd();
+  const trimmed = args.trim();
+
+  if (!trimmed || trimmed === "--list" || trimmed === "-l" || trimmed === "--help") {
+    if (ctx.hasUI && ctx.ui?.notify) {
+      // The full listing goes to stdout only without a TUI, so name the bundles here instead.
+      ctx.ui.notify(
+        `Bundles: ${PERMISSION_BUNDLES.map((bundle) => bundle.id).join(", ")} — apply with /setup-permissions --apply <ids>`,
+        "info",
+      );
+    }
+    return [
+      "Permission bundles (project scope):",
+      "",
+      ...PERMISSION_BUNDLES.map(
+        (bundle) => `  ${bundle.id.padEnd(12)} ${bundle.label} — ${bundle.description}`,
+      ),
+      "",
+      "Apply with: /setup-permissions --apply read-only,guardrails",
+      `Writes: ${getProjectPermissionConfigPath(cwd)}`,
+      "Project policy applies only while Pi trusts this directory.",
+    ].join("\n");
+  }
+
+  const apply = /^--apply[\s=]+(.+)$/.exec(trimmed);
+  if (!apply) {
+    return `Unknown argument '${trimmed}'. Use --list or --apply <ids>.`;
+  }
+
+  const ids = apply[1]
+    .split(",")
+    .map((id) => id.trim())
+    .filter(Boolean);
+
+  try {
+    const result = await applyPermissionBundles(cwd, ids);
+    if (ctx.hasUI && ctx.ui?.notify) {
+      ctx.ui.notify(`Applied ${result.applied.join(", ")} to the project permission policy.`, "info");
+    }
+    return [
+      `Wrote ${result.path}`,
+      "",
+      ...Object.entries(result.bash).map(
+        ([pattern, rule]) => `  ${pattern} → ${typeof rule === "string" ? rule : rule.action}`,
+      ),
+    ].join("\n");
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    if (ctx.hasUI && ctx.ui?.notify) {
+      ctx.ui.notify(message, "error");
+    }
+    return message;
+  }
+}
+
+/**
  * Pi Extension Entrypoint for pi-project-setup.
  */
 export default function piProjectSetupExtension(
@@ -401,6 +477,22 @@ export default function piProjectSetupExtension(
     description: "Alias for /setup-pi - configure project extensions and settings",
     handler,
     getArgumentCompletions: getCompletions,
+  });
+
+  // 4. Permission policy for this project
+  pi.registerCommand("setup-permissions", {
+    description:
+      "Pre-approve bash commands for this repo by writing .pi/extensions/pi-permission-system/config.json",
+    handler: async (args: string, ctx: ExtensionCommandContext) => {
+      const output = await handlePermissionsCommand(args, ctx, options);
+      if (!ctx.hasUI) {
+        process.stdout.write(`\n${output}\n`);
+      }
+    },
+    getArgumentCompletions: (query: string) =>
+      ["--list", ...PERMISSION_BUNDLES.map((bundle) => `--apply ${bundle.id}`)].filter((s) =>
+        s.toLowerCase().startsWith(query.toLowerCase()),
+      ),
   });
 
   // 3. Alias: /pi-setup
