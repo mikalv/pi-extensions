@@ -25,6 +25,15 @@ const VERSION_PATTERN = /^[a-f0-9]{12}$/;
 // to a more complex multi-lock protocol.
 const STORE_MUTATION_LOCK = "/.catalog";
 
+// Spilling aims below the hard limit so a page does not overflow again on the next append.
+const SPILL_TARGET_RATIO = 0.75;
+const SPILL_MARKER_PREFIX = "> Archived to long-term memory:";
+
+/** Moves text out of a page and returns once it is durably stored. */
+export interface WikiArchiver {
+  (input: { path: string; text: string; sections: number }): Promise<void>;
+}
+
 function unquote(value: string): string {
   const trimmed = value.trim();
   if (trimmed.length >= 2 && ((trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith("'") && trimmed.endsWith("'")))) {
@@ -87,6 +96,35 @@ function byteSize(content: string): number {
   return Buffer.byteLength(content, "utf8");
 }
 
+function splitFrontmatter(content: string): { frontmatter: string; body: string } {
+  const lines = content.replace(/\r\n/g, "\n").split("\n");
+  const end = lines.indexOf("---", 1);
+  if (end < 0) throw new Error("Memory frontmatter is missing its closing --- delimiter");
+  return { frontmatter: lines.slice(0, end + 1).join("\n"), body: lines.slice(end + 1).join("\n") };
+}
+
+/**
+ * Splits a body into the text before the first "## " heading and one block per heading.
+ * Joining preamble and sections with newlines reproduces the original body exactly.
+ */
+function splitSections(body: string): { preamble: string; sections: string[] } {
+  const preamble: string[] = [];
+  const sections: string[] = [];
+  let current: string[] | null = null;
+  for (const line of body.split("\n")) {
+    if (/^##\s/.test(line)) {
+      if (current) sections.push(current.join("\n"));
+      current = [line];
+    } else if (current) {
+      current.push(line);
+    } else {
+      preamble.push(line);
+    }
+  }
+  if (current) sections.push(current.join("\n"));
+  return { preamble: preamble.join("\n"), sections };
+}
+
 function conflict(
   code: MutationConflict["code"],
   message: string,
@@ -108,6 +146,8 @@ function conflict(
 export class WikiStore {
   readonly root: string;
   readonly maxFileBytes: number;
+  /** Absent means an oversized write is rejected instead of spilling. */
+  archiver: WikiArchiver | null = null;
 
   constructor(root: string, maxFileBytes = DEFAULT_MAX_FILE_BYTES) {
     this.root = root;
@@ -237,6 +277,45 @@ export class WikiStore {
     return metadata;
   }
 
+  /**
+   * Moves the earliest sections of an oversized page into long-term memory so the write can
+   * proceed. Returns the content unchanged when there is no archiver or nothing left to move,
+   * leaving the caller's size check to reject the write rather than dropping content silently.
+   */
+  private async spillOversized(canonicalPath: string, content: string): Promise<string> {
+    if (byteSize(content) <= this.maxFileBytes || !this.archiver) return content;
+
+    const { frontmatter, body } = splitFrontmatter(content);
+    const { preamble, sections } = splitSections(body);
+    const head = preamble.split("\n");
+    const markerIndex = head.findIndex((line) => line.startsWith(SPILL_MARKER_PREFIX));
+    const alreadyArchived = markerIndex < 0 ? 0 : Number(/(\d+)/.exec(head[markerIndex])?.[1] ?? 0);
+    if (markerIndex >= 0) head.splice(markerIndex, 1);
+
+    const keep = [...sections];
+    const archived: string[] = [];
+    const target = Math.floor(this.maxFileBytes * SPILL_TARGET_RATIO);
+    const assemble = (count: number): string => {
+      const marker = `${SPILL_MARKER_PREFIX} ${count} earlier sections. Recall with memory_recall.`;
+      const parts = count > 0
+        ? [head.join("\n").replace(/\n+$/, ""), "", marker, "", ...keep]
+        : [head.join("\n"), ...keep];
+      return `${frontmatter}\n${parts.join("\n")}`;
+    };
+
+    while (keep.length > 1 && byteSize(assemble(alreadyArchived + archived.length + 1)) > target) {
+      archived.push(keep.shift()!);
+    }
+    if (!archived.length) return content;
+
+    await this.archiver({
+      path: canonicalPath,
+      text: archived.join("\n"),
+      sections: archived.length,
+    });
+    return assemble(alreadyArchived + archived.length);
+  }
+
   async read(inputPath: string): Promise<MemoryDocument | null> {
     const canonicalPath = this.canonicalize(inputPath);
     await this.assertSafeTarget(canonicalPath);
@@ -350,8 +429,9 @@ export class WikiStore {
       if (current) {
         try { previousMetadata = parseMemoryDocument(current.content).metadata; } catch { /* permit repair */ }
       }
-      await this.validateContent(canonicalPath, content, previousMetadata);
-      const result = await atomicPublish(this.absolutePath(canonicalPath), content, current?.version ?? null);
+      const nextContent = await this.spillOversized(canonicalPath, content);
+      await this.validateContent(canonicalPath, nextContent, previousMetadata);
+      const result = await atomicPublish(this.absolutePath(canonicalPath), nextContent, current?.version ?? null);
       if (result === "conflict") {
         return conflict("version_conflict", "Memory changed during the write", canonicalPath, await this.rawCurrent(canonicalPath));
       }
@@ -388,9 +468,10 @@ export class WikiStore {
       if (matches === 0) return conflict("match_not_found", "old_str did not match the current content", canonicalPath, current, 0);
       if (matches > 1) return conflict("match_ambiguous", "old_str matched more than once; include surrounding text", canonicalPath, current, matches);
 
-      const nextContent = current.content.replace(oldString, newString);
+      const patched = current.content.replace(oldString, newString);
       let previousMetadata: MemoryMetadata | null = null;
       try { previousMetadata = parseMemoryDocument(current.content).metadata; } catch { /* permit repair */ }
+      const nextContent = await this.spillOversized(canonicalPath, patched);
       await this.validateContent(canonicalPath, nextContent, previousMetadata);
       const result = await atomicPublish(this.absolutePath(canonicalPath), nextContent, current.version);
       if (result === "conflict") return conflict("version_conflict", "Memory changed during the patch", canonicalPath, await this.rawCurrent(canonicalPath));

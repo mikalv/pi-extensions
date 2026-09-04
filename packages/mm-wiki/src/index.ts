@@ -18,6 +18,42 @@ const MEMORY_ROOT = process.env.MM_WIKI_DIR?.trim()
 
 const store = new WikiStore(MEMORY_ROOT);
 
+const LTM_REGISTRY_KEY = "__mmMemoryLtmRegistry__";
+
+/** Structural view of mm-memory's registry, so this extension never imports it. */
+interface LtmRegistry {
+  version: 1;
+  remember: (input: {
+    text: string;
+    kind?: string;
+    project?: string;
+    tags?: string[];
+    source?: string;
+    cwd?: string;
+    provider?: string;
+  }) => Promise<{ id: string; collection: string }>;
+}
+
+// Recorded per mutation because LTM data governance rejects writes from an unidentified provider.
+let spillContext: { cwd?: string; provider?: string } = {};
+
+store.archiver = async ({ path: memoryPath, text, sections }) => {
+  const registry = (globalThis as Record<string, unknown>)[LTM_REGISTRY_KEY] as LtmRegistry | undefined;
+  if (!registry || registry.version !== 1) {
+    throw new Error(
+      `${memoryPath} is over its size limit and mm-memory is unavailable to archive ${sections} earlier section(s); trim the page or enable mm-memory`,
+    );
+  }
+  await registry.remember({
+    text: `Archived from wiki page ${memoryPath}:\n\n${text}`,
+    kind: "note",
+    tags: ["wiki-spill", memoryPath],
+    source: "mm-wiki",
+    cwd: spillContext.cwd,
+    provider: spillContext.provider,
+  });
+};
+
 type MemoryReadDetails = {
   found: boolean;
   path: string;
@@ -228,7 +264,8 @@ export default function mmWiki(pi: ExtensionAPI) {
       content: Type.String({ description: "Complete UTF-8 document including required frontmatter" }),
       if_version: Type.String({ description: "Version from a prior tool result, or 'new' for an absent path" }),
     }, { additionalProperties: false }),
-    async execute(_id, params, signal) {
+    async execute(_id, params, signal, _onUpdate, ctx) {
+      spillContext = { cwd: ctx.cwd, provider: ctx.model?.provider };
       const result = await store.write(params.path, params.content, params.if_version, signal);
       acknowledge(result);
       return { content: [{ type: "text", text: formatMutation(result) }], details: result };
@@ -250,7 +287,8 @@ export default function mmWiki(pi: ExtensionAPI) {
       new_str: Type.String({ description: "Replacement text; empty deletes the match" }),
       if_version: Type.String({ description: "Version returned by wiki_recall or the prior mutation" }),
     }, { additionalProperties: false }),
-    async execute(_id, params, signal) {
+    async execute(_id, params, signal, _onUpdate, ctx) {
+      spillContext = { cwd: ctx.cwd, provider: ctx.model?.provider };
       const result = await store.patch(params.path, params.old_str, params.new_str, params.if_version, signal);
       acknowledge(result);
       return { content: [{ type: "text", text: formatMutation(result) }], details: result };
@@ -271,7 +309,8 @@ export default function mmWiki(pi: ExtensionAPI) {
       content: Type.String({ minLength: 1, description: "Text to append" }),
       if_version: Type.String({ description: "Version returned by wiki_recall or the prior mutation" }),
     }, { additionalProperties: false }),
-    async execute(_id, params, signal) {
+    async execute(_id, params, signal, _onUpdate, ctx) {
+      spillContext = { cwd: ctx.cwd, provider: ctx.model?.provider };
       const result = await store.append(params.path, params.content, params.if_version, signal);
       acknowledge(result);
       return { content: [{ type: "text", text: formatMutation(result) }], details: result };

@@ -37,7 +37,43 @@ const KIND_ENUM = StringEnum([
 	"note",
 ] as const);
 
+export const LTM_REGISTRY_KEY = "__mmMemoryLtmRegistry__";
+
+export interface LtmArchiveInput {
+	text: string;
+	kind?: MemoryKind;
+	project?: string;
+	tags?: string[];
+	source?: string;
+	cwd?: string;
+	/** Governance denies the write when a provider restriction is configured and this is unset. */
+	provider?: string;
+}
+
+export interface LtmRegistry {
+	version: 1;
+	remember: (input: LtmArchiveInput) => Promise<{ id: string; collection: string }>;
+}
+
 export default function mmMemory(pi: ExtensionAPI): void {
+	const ltmRegistry: LtmRegistry = {
+		version: 1,
+		remember: async (input) => {
+			const result = await remember(
+				{
+					text: input.text,
+					kind: input.kind,
+					project: input.project,
+					tags: input.tags,
+					source: input.source ?? "ltm-registry",
+				},
+				{ cwd: input.cwd, currentProvider: input.provider },
+			);
+			return { id: result.document.id, collection: result.collection };
+		},
+	};
+	(globalThis as Record<string, unknown>)[LTM_REGISTRY_KEY] = ltmRegistry;
+
 	pi.registerCommand("memory", {
 		description: "Prism LTM status, remember, recall, and mine",
 		getArgumentCompletions: async (prefix) => {
