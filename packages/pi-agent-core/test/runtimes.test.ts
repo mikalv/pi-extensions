@@ -189,6 +189,25 @@ describe("Pluggable Runtime Adapters", () => {
       expect(record.state).toBe("DONE");
       expect(record.error).toBe("Simulated model failure");
     });
+
+    it("fails with descriptive error instead of hanging when model or tools are invoked without valid provider", async () => {
+      const runner = new InProcessRunner();
+      const mockCtx = {
+        model: { provider: "unregistered-provider", id: "fake-model", api: "unsupported" },
+        modelRegistry: {
+          getApiKeyAndHeaders: async () => ({ ok: true, apiKey: "fake-key" }),
+        },
+      };
+
+      const record = await runner.execute(
+        { ...baseAgent, tools: ["read"] },
+        { ...baseOptions, ctx: mockCtx as any }
+      );
+
+      expect(record.status).toBe("failed");
+      expect(record.state).toBe("DONE");
+      expect(record.error).toContain("Model execution failed");
+    });
   });
 
   describe("SubprocessRunner", () => {

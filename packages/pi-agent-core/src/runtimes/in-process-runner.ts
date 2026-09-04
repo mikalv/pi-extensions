@@ -1,4 +1,4 @@
-import { agentLoop } from "@earendil-works/pi-agent-core";
+import { runAgentLoop, setDefaultStreamFn } from "@earendil-works/pi-agent-core";
 import type { AgentContext, AgentLoopConfig } from "@earendil-works/pi-agent-core";
 import {
   createBashTool,
@@ -9,8 +9,15 @@ import {
   createReadTool,
   createWriteTool,
 } from "@earendil-works/pi-coding-agent";
-import { completeSimple } from "@earendil-works/pi-ai/compat";
+import { completeSimple, streamSimple } from "@earendil-works/pi-ai/compat";
 import type { Message, TextContent } from "@earendil-works/pi-ai";
+
+// Ensure Agent and low-level agentLoop have a default stream function available
+try {
+  setDefaultStreamFn(streamSimple);
+} catch {
+  // best effort
+}
 import {
   type AgentDefinition,
   type ExecutionOptions,
@@ -230,102 +237,99 @@ export class InProcessRunner implements AgentRunner {
                 shouldStopAfterTurn: () => ++turnCount >= maxTurns,
               };
 
-              const stream = agentLoop(
+              const finalMessages = (await runAgentLoop(
                 prompts as any,
                 loopContext,
                 config,
-                activeSignal,
-                undefined as any
-              );
+                async (event) => {
+                  if (activeSignal?.aborted) return;
 
-              for await (const event of stream) {
-                if (activeSignal?.aborted) break;
-
-                if (event.type === "turn_start") {
-                  turns = turnCount + 1;
-                  onUpdate?.({
-                    turns,
-                    tokens: {
-                      input: inputTokens,
-                      output: outputTokens,
-                      total: inputTokens + outputTokens,
-                    },
-                    lastMessage: `Turn ${turns}/${maxTurns}...`,
-                  });
-                } else if (event.type === "message_end" || (event as any).type === "turn_end") {
-                  const ev = event as any;
-                  if (ev.message?.usage) {
-                    inputTokens += ev.message.usage.input || 0;
-                    outputTokens += ev.message.usage.output || 0;
-                  }
-                  onUpdate?.({
-                    turns,
-                    tokens: {
-                      input: inputTokens,
-                      output: outputTokens,
-                      total: inputTokens + outputTokens,
-                    },
-                    lastMessage: `[Turn ${turns}] ${inputTokens + outputTokens} tokens`,
-                  });
-                } else if (event.type === "tool_execution_start" || (event as any).type === "tool_start") {
-                  const ev = event as any;
-                  const toolName = ev.toolName || ev.tool || "unknown";
-                  toolCalls.push({
-                    tool: toolName,
-                    args: ev.args,
-                    timestamp: Date.now(),
-                  });
-                  record.toolCalls = toolCalls;
-                  onUpdate?.({
-                    turns,
-                    tokens: {
-                      input: inputTokens,
-                      output: outputTokens,
-                      total: inputTokens + outputTokens,
-                    },
-                    toolCall: { tool: toolName, args: ev.args },
-                    lastMessage: `[tool: ${toolName}]`,
-                  });
-                } else if (event.type === "tool_execution_end" || (event as any).type === "tool_end") {
-                  const ev = event as any;
-                  const toolResult = ev.result ?? ev.output;
-                  let completedTool: string | undefined;
-                  if (toolCalls.length > 0) {
-                    const lastTc = toolCalls[toolCalls.length - 1];
-                    if (lastTc && lastTc.result === undefined) {
-                      lastTc.result = toolResult;
-                      completedTool = lastTc.tool;
-                    }
-                  }
-                  record.toolCalls = toolCalls;
-                  if (completedTool) {
+                  if (event.type === "turn_start") {
+                    turns = turnCount + 1;
                     onUpdate?.({
                       turns,
-                      toolCall: { tool: completedTool, result: toolResult },
-                      lastMessage: `[tool: ${completedTool} done]`,
+                      tokens: {
+                        input: inputTokens,
+                        output: outputTokens,
+                        total: inputTokens + outputTokens,
+                      },
+                      lastMessage: `Turn ${turns}/${maxTurns}...`,
                     });
-                  }
-                } else if (event.type === "message_update" || (event as any).type === "text_delta") {
-                  const ev = event as any;
-                  if (ev.delta) {
-                    currentLlmText += ev.delta;
-                    record.output = currentLlmText;
-                    // Deltas arrive per token; forwarding each one would rerender
-                    // the widget and inspector faster than anyone can read.
-                    const now = Date.now();
-                    if (now - lastDeltaEmitAt >= DELTA_EMIT_INTERVAL_MS) {
-                      lastDeltaEmitAt = now;
+                  } else if (event.type === "message_end" || (event as any).type === "turn_end") {
+                    const ev = event as any;
+                    if (ev.message?.usage) {
+                      inputTokens += ev.message.usage.input || 0;
+                      outputTokens += ev.message.usage.output || 0;
+                    }
+                    onUpdate?.({
+                      turns,
+                      tokens: {
+                        input: inputTokens,
+                        output: outputTokens,
+                        total: inputTokens + outputTokens,
+                      },
+                      lastMessage: `[Turn ${turns}] ${inputTokens + outputTokens} tokens`,
+                    });
+                  } else if (event.type === "tool_execution_start" || (event as any).type === "tool_start") {
+                    const ev = event as any;
+                    const toolName = ev.toolName || ev.tool || "unknown";
+                    toolCalls.push({
+                      tool: toolName,
+                      args: ev.args,
+                      timestamp: Date.now(),
+                    });
+                    record.toolCalls = toolCalls;
+                    onUpdate?.({
+                      turns,
+                      tokens: {
+                        input: inputTokens,
+                        output: outputTokens,
+                        total: inputTokens + outputTokens,
+                      },
+                      toolCall: { tool: toolName, args: ev.args },
+                      lastMessage: `[tool: ${toolName}]`,
+                    });
+                  } else if (event.type === "tool_execution_end" || (event as any).type === "tool_end") {
+                    const ev = event as any;
+                    const toolResult = ev.result ?? ev.output;
+                    let completedTool: string | undefined;
+                    if (toolCalls.length > 0) {
+                      const lastTc = toolCalls[toolCalls.length - 1];
+                      if (lastTc && lastTc.result === undefined) {
+                        lastTc.result = toolResult;
+                        completedTool = lastTc.tool;
+                      }
+                    }
+                    record.toolCalls = toolCalls;
+                    if (completedTool) {
                       onUpdate?.({
                         turns,
-                        output: currentLlmText,
-                        lastMessage: currentLlmText,
+                        toolCall: { tool: completedTool, result: toolResult },
+                        lastMessage: `[tool: ${completedTool} done]`,
                       });
                     }
+                  } else if (event.type === "message_update" || (event as any).type === "text_delta") {
+                    const ev = event as any;
+                    if (ev.delta) {
+                      currentLlmText += ev.delta;
+                      record.output = currentLlmText;
+                      // Deltas arrive per token; forwarding each one would rerender
+                      // the widget and inspector faster than anyone can read.
+                      const now = Date.now();
+                      if (now - lastDeltaEmitAt >= DELTA_EMIT_INTERVAL_MS) {
+                        lastDeltaEmitAt = now;
+                        onUpdate?.({
+                          turns,
+                          output: currentLlmText,
+                          lastMessage: currentLlmText,
+                        });
+                      }
+                    }
                   }
-                }
-              }
-
-              const finalMessages = (await stream.result()) || loopContext.messages;
+                },
+                activeSignal,
+                streamSimple
+              )) || loopContext.messages;
               turns = Math.max(1, turnCount);
 
               // Extract last assistant message text and accumulate any remaining usage
