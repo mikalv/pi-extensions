@@ -185,7 +185,14 @@ export default function piAgentCoreExtension(
     async execute(_toolCallId: string, params: any, signal: AbortSignal | undefined, onUpdate: any, ctx: any) {
       currentSessionContext = ctx;
 
-      const requestedDepth = typeof params.depth === "number" ? params.depth : 0;
+      // A nested call counts from the depth its own process was spawned at. Trusting the model's
+      // depth parameter alone meant every generation reported 0 and the guard never tripped.
+      const inherited = Number.parseInt(process.env.PI_SUBAGENT_DEPTH ?? "", 10);
+      const parentDepth = Number.isFinite(inherited) ? inherited : -1;
+      const requestedDepth = Math.max(
+        parentDepth + 1,
+        typeof params.depth === "number" ? params.depth : 0,
+      );
       if (requestedDepth > MAX_RECURSION_DEPTH) {
         return {
           content: [
@@ -224,6 +231,9 @@ export default function piAgentCoreExtension(
         depth: requestedDepth,
         cwd: ctx?.cwd,
         ctx,
+        // Carries the parent session into the child's env, where the permission system needs it to
+        // route approval prompts back here instead of denying them.
+        sessionId: ctx?.sessionManager?.sessionId,
         signal,
         onUpdate: (u) => {
           onUpdate?.({

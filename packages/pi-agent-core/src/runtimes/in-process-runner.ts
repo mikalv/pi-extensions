@@ -395,7 +395,9 @@ export class InProcessRunner implements AgentRunner {
             if (activeSignal?.aborted || modelErr?.name === "AbortError") {
               throw modelErr;
             }
-            llmOutput = `[${agent.name}] Completed task with prompt: "${options.prompt}"\n(Model execution notice: ${modelErr?.message || modelErr})`;
+            // A model failure is a failed run. This used to become output that opened with
+            // "Completed task", so the caller was told the work was done.
+            throw new Error(`Model execution failed: ${modelErr?.message || modelErr}`);
           }
         } else {
           // Fallback when no active model context is available (e.g. unit tests)

@@ -330,7 +330,11 @@ export class ControlPlane extends EventEmitter {
           } else if (resultRecord.status === "budget_limited") {
             lifecycle.budgetExceeded(resultRecord.turns);
           } else {
-            lifecycle.complete({ output: resultRecord.output });
+            // Treating an unrecognised status as success hid whatever the runner actually reported.
+            lifecycle.fail(
+              `Runner returned unexpected status "${resultRecord.status}"${resultRecord.error ? `: ${resultRecord.error}` : ""}`,
+              resultRecord.exitCode ?? 1,
+            );
           }
         }
 

@@ -650,6 +650,29 @@ describe("Control Plane & State Machine", () => {
       expect(run.lastToolName).toBe("bash");
     });
 
+    it("fails the run when a runner reports a status it does not recognise", async () => {
+      const oddRunner: AgentRunner = {
+        runtime: "pi-inprocess",
+        async execute(_agent, options) {
+          const rec = createRunRecord({
+            agent: "worker",
+            prompt: options.prompt,
+            runtime: "pi-inprocess",
+          });
+          rec.status = "wandered-off" as never;
+          rec.state = "DONE";
+          rec.output = "half-finished work";
+          return rec;
+        },
+      };
+
+      const cp = new ControlPlane({ runnerResolver: () => oddRunner });
+      const run = await cp.dispatch({ agent: "worker", prompt: "do the thing" });
+
+      expect(run.status).toBe("failed");
+      expect(run.error).toContain("wandered-off");
+    });
+
     it("forwards tool calls and thoughts to the caller onUpdate", async () => {
       const updates: Array<{ tool?: string; thought?: string }> = [];
 
