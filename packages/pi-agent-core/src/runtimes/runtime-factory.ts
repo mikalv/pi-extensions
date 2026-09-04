@@ -8,6 +8,7 @@ import {
 } from "./extensible-runners.js";
 import { InProcessRunner } from "./in-process-runner.js";
 import type { AgentRunner } from "./runner-interface.js";
+import { RpcRunner } from "./rpc-runner.js";
 import { SubprocessRunner } from "./subprocess-runner.js";
 
 const runnerRegistry = new Map<RuntimeType, AgentRunner>();
@@ -15,6 +16,7 @@ const runnerRegistry = new Map<RuntimeType, AgentRunner>();
 // Register default singleton instances
 runnerRegistry.set("pi-inprocess", new InProcessRunner());
 runnerRegistry.set("pi-subprocess", new SubprocessRunner());
+runnerRegistry.set("pi-rpc", new RpcRunner());
 runnerRegistry.set("claude", new ClaudeRunner());
 runnerRegistry.set("codex", new CodexRunner());
 runnerRegistry.set("gemini", new GeminiRunner());

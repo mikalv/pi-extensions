@@ -290,7 +290,11 @@ export class ControlPlane extends EventEmitter {
 
         const resultRecord = await runner.execute(
           validatedAgent,
-          options,
+          {
+            ...options,
+            // Runners that can reach a live child pull queued messages from here; the rest ignore it.
+            drainSteering: () => this.steering.consume(initialRecord.id),
+          },
           abortController.signal,
           handleProgressUpdate
         );

@@ -650,6 +650,36 @@ describe("Control Plane & State Machine", () => {
       expect(run.lastToolName).toBe("bash");
     });
 
+    it("hands queued steering messages to the runner while the run is in flight", async () => {
+      const delivered: string[] = [];
+      let cp: ControlPlane | undefined;
+
+      const steerableRunner: AgentRunner = {
+        runtime: "pi-rpc",
+        async execute(_agent, options) {
+          // Stands in for a live child: the run is under way when the message is queued.
+          cp?.steer(cp.listActiveRuns()[0]?.id ?? "", "change of plan");
+          delivered.push(...(options.drainSteering?.() ?? []));
+
+          const rec = createRunRecord({
+            agent: "worker",
+            prompt: options.prompt,
+            runtime: "pi-rpc",
+          });
+          rec.status = "completed";
+          rec.state = "DONE";
+          rec.output = "done";
+          return rec;
+        },
+      };
+
+      cp = new ControlPlane({ runnerResolver: () => steerableRunner });
+      const run = await cp.dispatch({ agent: "worker", prompt: "start" });
+
+      expect(run.status).toBe("completed");
+      expect(delivered).toEqual(["change of plan"]);
+    });
+
     it("fails the run when a runner reports a status it does not recognise", async () => {
       const oddRunner: AgentRunner = {
         runtime: "pi-inprocess",

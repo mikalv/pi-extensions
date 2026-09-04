@@ -11,6 +11,7 @@ export const DEFAULT_SUBAGENT_TIMEOUT_MS = 1_200_000; // 20 minutes (prevents ea
 export const SUPPORTED_RUNTIMES = [
   "pi-inprocess",
   "pi-subprocess",
+  "pi-rpc",
   "claude",
   "codex",
   "gemini",
@@ -115,6 +116,11 @@ export interface ExecutionOptions {
   replayKey?: string;
   sessionId?: string;
   taskForDisplay?: string;
+  /**
+   * Takes the messages queued for this run since the last call. Runners that can talk to a live
+   * child deliver them mid-run; the others never call it.
+   */
+  drainSteering?: () => string[];
 }
 
 export interface RunUpdate {

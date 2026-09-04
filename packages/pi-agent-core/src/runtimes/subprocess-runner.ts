@@ -22,7 +22,7 @@ export interface SubprocessRunnerOptions {
  * Picks the lines that explain a failure out of stderr. A child's stderr often opens with npm or
  * installer chatter, so reporting it verbatim buries the reason the run actually failed.
  */
-function summarizeChildFailure(stderr: string, exitCode: number): string {
+export function summarizeChildFailure(stderr: string, exitCode: number): string {
   const lines = stderr.split("\n").map((line) => line.trim()).filter(Boolean);
   const diagnostics = lines.filter((line) =>
     /^(Error|Failed|Fatal|TypeError|ReferenceError|SyntaxError|Cannot)\b/.test(line),

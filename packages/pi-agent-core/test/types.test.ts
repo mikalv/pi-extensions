@@ -35,6 +35,7 @@ describe("pi-agent-core types & validation", () => {
       expect(SUPPORTED_RUNTIMES).toEqual([
         "pi-inprocess",
         "pi-subprocess",
+        "pi-rpc",
         "claude",
         "codex",
         "gemini",
