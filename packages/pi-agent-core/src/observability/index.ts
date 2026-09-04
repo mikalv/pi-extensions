@@ -18,3 +18,10 @@ export {
   type AuditLoggerOptions,
   formatTaskNotificationXml,
 } from "./audit-logger.js";
+
+export {
+  TaskOutputWriter,
+  getTaskOutputDir,
+  getTaskOutputPath,
+  MAX_TASK_OUTPUT_BYTES,
+} from "./task-output.js";

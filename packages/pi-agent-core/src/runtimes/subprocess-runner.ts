@@ -6,6 +6,7 @@ import {
   type ToolCallRecord,
   createRunRecord,
 } from "../types.js";
+import { TaskOutputWriter, getTaskOutputPath } from "../observability/task-output.js";
 import type { AgentRunner, SpawnFunction, SpawnResult } from "./runner-interface.js";
 
 export interface SubprocessRunnerOptions {
@@ -42,6 +43,36 @@ function summarizeChildFailure(stderr: string, exitCode: number): string {
   if (picked.length === 0) return base;
   const more = picked.length > 5 ? `\n(+${picked.length - 5} more stderr lines)` : "";
   return `${base}: ${picked.slice(0, 5).join("\n")}${more}`;
+}
+
+/**
+ * Splits stdout into whole JSONL events. Chunk boundaries fall wherever the pipe happens to flush, so
+ * a line can straddle two chunks and must be buffered until its newline arrives.
+ */
+class JsonLineStream {
+  private buffer = "";
+
+  constructor(private readonly onEvent: (ev: Record<string, unknown>) => void) {}
+
+  push(chunk: string): void {
+    this.buffer += chunk;
+    let index = this.buffer.indexOf("\n");
+    while (index >= 0) {
+      const line = this.buffer.slice(0, index).trim();
+      this.buffer = this.buffer.slice(index + 1);
+      if (line) {
+        try {
+          const ev = JSON.parse(line) as unknown;
+          if (typeof ev === "object" && ev !== null) {
+            this.onEvent(ev as Record<string, unknown>);
+          }
+        } catch {
+          // Plain-text line; the aggregate parse after exit covers unstructured output.
+        }
+      }
+      index = this.buffer.indexOf("\n");
+    }
+  }
 }
 
 export class SubprocessRunner implements AgentRunner {
@@ -284,6 +315,7 @@ export class SubprocessRunner implements AgentRunner {
       env?: Record<string, string>;
       signal?: AbortSignal;
       timeout?: number;
+      onStdout?: (chunk: string) => void;
     }
   ): Promise<SpawnResult> {
     return new Promise((resolve, reject) => {
@@ -297,7 +329,9 @@ export class SubprocessRunner implements AgentRunner {
       let stderr = "";
 
       proc.stdout.on("data", (d) => {
-        stdout += d.toString();
+        const chunk = d.toString();
+        stdout += chunk;
+        options?.onStdout?.(chunk);
       });
 
       proc.stderr.on("data", (d) => {
@@ -386,6 +420,22 @@ export class SubprocessRunner implements AgentRunner {
     const env = this.buildEnv(agent, options);
     const spawnExecutor = this.spawnFn ?? this.defaultSpawn.bind(this);
 
+    const output = new TaskOutputWriter(getTaskOutputPath(record.id));
+    try {
+      await output.init();
+      record.outputFile = output.path;
+    } catch {
+      // Persisting the transcript is best-effort; the run proceeds without an output file.
+    }
+
+    // Progress must come off the stream while the child runs. Parsing only after it exits reported a
+    // finished run as though it were still working, and lost everything if the process was killed.
+    const live = new JsonLineStream((ev) => {
+      if (typeof ev.content === "string") {
+        onUpdate?.(ev.content);
+      }
+    });
+
     try {
       onUpdate?.(`Spawning ${this.binaryPath} (${agent.name})...`);
 
@@ -394,17 +444,14 @@ export class SubprocessRunner implements AgentRunner {
         env,
         signal: activeSignal,
         timeout: options.timeout ?? agent.timeout,
+        onStdout: (chunk) => {
+          output.append(chunk);
+          live.push(chunk);
+        },
       });
 
       record.exitCode = spawnRes.exitCode;
-      const parsed = this.parseStreamOutput(spawnRes.stdout, (ev) => {
-        if (typeof ev === "object" && ev !== null) {
-          const rec = ev as Record<string, unknown>;
-          if (typeof rec.content === "string") {
-            onUpdate?.(rec.content);
-          }
-        }
-      });
+      const parsed = this.parseStreamOutput(spawnRes.stdout);
 
       record.output = parsed.output;
       record.turns = parsed.turns;
@@ -441,6 +488,8 @@ export class SubprocessRunner implements AgentRunner {
         record.status = "failed";
         record.error = err instanceof Error ? err.message : String(err);
       }
+    } finally {
+      await output.close();
     }
 
     return record;

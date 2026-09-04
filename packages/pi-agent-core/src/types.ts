@@ -184,6 +184,8 @@ export interface RunRecord {
   thought?: string;
   /** Timestamp of the last progress update; drives idle detection. */
   lastActivityAt?: number;
+  /** Path to the run's full transcript on disk, readable while the run is still in flight. */
+  outputFile?: string;
 }
 
 /**

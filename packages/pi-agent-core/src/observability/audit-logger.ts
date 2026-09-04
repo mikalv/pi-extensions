@@ -330,11 +330,13 @@ export function formatTaskNotificationXml(
   const totalTokens = record.tokens?.total ?? 0;
   const durationMs = record.durationMs ?? 0;
   const costUsd = record.cost !== undefined ? ` cost-usd="${record.cost.toFixed(4)}"` : "";
+  const outputFile = (record as RunRecord).outputFile;
 
   return [
     `<task-notification status="${status}" agent="${agent}">`,
     `  <run-id>${runId}</run-id>`,
     `  <summary>${summary}</summary>`,
+    outputFile ? `  <output-file>${escapeXml(outputFile)}</output-file>` : null,
     `  <result>${resultText}</result>`,
     verdict ? `  ${verdict}` : null,
     `  <usage turns="${turns}" total-tokens="${totalTokens}" duration-ms="${durationMs}"${costUsd} />`,

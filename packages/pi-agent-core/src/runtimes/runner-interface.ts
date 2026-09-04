@@ -20,6 +20,8 @@ export type SpawnFunction = (
     env?: Record<string, string>;
     signal?: AbortSignal;
     timeout?: number;
+    /** Called with each stdout chunk as it arrives, so the caller can stream instead of waiting. */
+    onStdout?: (chunk: string) => void;
   }
 ) => Promise<SpawnResult>;
 
