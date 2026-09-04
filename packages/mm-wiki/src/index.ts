@@ -265,7 +265,7 @@ export default function mmWiki(pi: ExtensionAPI) {
       if_version: Type.String({ description: "Version from a prior tool result, or 'new' for an absent path" }),
     }, { additionalProperties: false }),
     async execute(_id, params, signal, _onUpdate, ctx) {
-      spillContext = { cwd: ctx.cwd, provider: ctx.model?.provider };
+      spillContext = { cwd: ctx?.cwd, provider: ctx?.model?.provider };
       const result = await store.write(params.path, params.content, params.if_version, signal);
       acknowledge(result);
       return { content: [{ type: "text", text: formatMutation(result) }], details: result };
@@ -288,7 +288,7 @@ export default function mmWiki(pi: ExtensionAPI) {
       if_version: Type.String({ description: "Version returned by wiki_recall or the prior mutation" }),
     }, { additionalProperties: false }),
     async execute(_id, params, signal, _onUpdate, ctx) {
-      spillContext = { cwd: ctx.cwd, provider: ctx.model?.provider };
+      spillContext = { cwd: ctx?.cwd, provider: ctx?.model?.provider };
       const result = await store.patch(params.path, params.old_str, params.new_str, params.if_version, signal);
       acknowledge(result);
       return { content: [{ type: "text", text: formatMutation(result) }], details: result };
@@ -310,7 +310,7 @@ export default function mmWiki(pi: ExtensionAPI) {
       if_version: Type.String({ description: "Version returned by wiki_recall or the prior mutation" }),
     }, { additionalProperties: false }),
     async execute(_id, params, signal, _onUpdate, ctx) {
-      spillContext = { cwd: ctx.cwd, provider: ctx.model?.provider };
+      spillContext = { cwd: ctx?.cwd, provider: ctx?.model?.provider };
       const result = await store.append(params.path, params.content, params.if_version, signal);
       acknowledge(result);
       return { content: [{ type: "text", text: formatMutation(result) }], details: result };

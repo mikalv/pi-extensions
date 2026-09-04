@@ -104,21 +104,69 @@ function splitFrontmatter(content: string): { frontmatter: string; body: string 
 }
 
 /**
- * Splits a body into the text before the first "## " heading and one block per heading.
- * Joining preamble and sections with newlines reproduces the original body exactly.
+ * Splits a body into the preamble and discrete sections:
+ * - If "## " headings exist, splits on headings.
+ * - Otherwise, if bullet items exist, splits on top-level bullet items.
+ * - Otherwise, falls back to paragraph blocks separated by blank lines.
+ * Joining preamble and sections reproduces the original body.
  */
 function splitSections(body: string): { preamble: string; sections: string[] } {
+  const lines = body.split("\n");
+  const hasHeadings = lines.some((line) => /^##\s/.test(line));
+
+  if (hasHeadings) {
+    const preamble: string[] = [];
+    const sections: string[] = [];
+    let current: string[] | null = null;
+    for (const line of lines) {
+      if (/^##\s/.test(line)) {
+        if (current) sections.push(current.join("\n"));
+        current = [line];
+      } else if (current) {
+        current.push(line);
+      } else {
+        preamble.push(line);
+      }
+    }
+    if (current) sections.push(current.join("\n"));
+    return { preamble: preamble.join("\n"), sections };
+  }
+
+  const hasBullets = lines.some((line) => /^[-*]\s/.test(line));
+  if (hasBullets) {
+    const preamble: string[] = [];
+    const sections: string[] = [];
+    let current: string[] | null = null;
+    for (const line of lines) {
+      if (/^[-*]\s/.test(line)) {
+        if (current) sections.push(current.join("\n"));
+        current = [line];
+      } else if (current) {
+        current.push(line);
+      } else {
+        preamble.push(line);
+      }
+    }
+    if (current) sections.push(current.join("\n"));
+    return { preamble: preamble.join("\n"), sections };
+  }
+
+  // Fall back to paragraphs
   const preamble: string[] = [];
   const sections: string[] = [];
   let current: string[] | null = null;
-  for (const line of body.split("\n")) {
-    if (/^##\s/.test(line)) {
-      if (current) sections.push(current.join("\n"));
-      current = [line];
+  for (const line of lines) {
+    if (line.trim() === "") {
+      if (current) {
+        sections.push(current.join("\n"));
+        current = null;
+      } else if (sections.length === 0) {
+        preamble.push(line);
+      }
     } else if (current) {
       current.push(line);
     } else {
-      preamble.push(line);
+      current = [line];
     }
   }
   if (current) sections.push(current.join("\n"));
@@ -297,8 +345,9 @@ export class WikiStore {
     const target = Math.floor(this.maxFileBytes * SPILL_TARGET_RATIO);
     const assemble = (count: number): string => {
       const marker = `${SPILL_MARKER_PREFIX} ${count} earlier sections. Recall with memory_recall.`;
+      const trimmedHead = head.join("\n").replace(/\n+$/, "");
       const parts = count > 0
-        ? [head.join("\n").replace(/\n+$/, ""), "", marker, "", ...keep]
+        ? (trimmedHead.trim().length > 0 ? [trimmedHead, "", marker, "", ...keep] : ["", marker, "", ...keep])
         : [head.join("\n"), ...keep];
       return `${frontmatter}\n${parts.join("\n")}`;
     };

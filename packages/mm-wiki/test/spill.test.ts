@@ -71,3 +71,33 @@ test("without an archiver an oversized write is still rejected", async () => {
 	const store = await newStore();
 	await expect(store.write("/topics/spill.md", page(20, 400), "new")).rejects.toThrow(/maximum is 4096 bytes/);
 });
+
+test("spills bullet-list pages without headings when oversized", async () => {
+	const store = await newStore();
+	const archived: Array<{ path: string; sections: number; text: string }> = [];
+	store.archiver = async (input) => {
+		archived.push(input);
+	};
+
+	// Create a bullet-list page (e.g. observational memory area page)
+	const bullets = Array.from({ length: 30 }, (_, index) => `- [stated] bullet item ${index}: ${"x".repeat(100)}`).join("\n");
+	const initialPage = `---\nname: bullet-area\ndescription: bullet area test page\nsources: [pi, om]\n---\n\n${bullets}`;
+
+	const created = await store.write("/areas/bullet-area.md", initialPage, "new");
+	expect(created.ok).toBe(true);
+
+	// Append more bullets that push it over the 4096 byte limit
+	const addition = Array.from({ length: 20 }, (_, index) => `- [stated] extra bullet ${index}: ${"y".repeat(100)}`).join("\n");
+	const extended = await store.append("/areas/bullet-area.md", addition, created.ok ? created.version : "");
+	expect(extended.ok).toBe(true);
+	expect(extended.ok && extended.size).toBeLessThanOrEqual(LIMIT);
+
+	expect(archived).toHaveLength(1);
+	expect(archived[0].path).toBe("/areas/bullet-area.md");
+	expect(archived[0].text).toContain("bullet item 0");
+
+	const after = await store.read("/areas/bullet-area.md");
+	expect(after?.content).toContain("> Archived to long-term memory:");
+	expect(after?.content).toContain("extra bullet");
+	expect(after?.content).not.toContain("bullet item 0");
+});
