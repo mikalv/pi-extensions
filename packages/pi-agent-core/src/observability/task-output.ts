@@ -1,5 +1,5 @@
 import { constants as fsConstants } from "node:fs";
-import { type FileHandle, mkdir, open } from "node:fs/promises";
+import { type FileHandle, mkdir, open, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -22,6 +22,42 @@ export function getTaskOutputDir(): string {
 
 export function getTaskOutputPath(runId: string, dir: string = getTaskOutputDir()): string {
   return join(dir, `${runId}.output`);
+}
+
+/** Upper bound on a single delta read, so a viewer cannot pull a huge transcript into memory. */
+const MAX_DELTA_BYTES = 1024 * 1024;
+
+/**
+ * Reads whatever was appended to a transcript since the given byte offset.
+ *
+ * Readers keep the returned offset and ask again, so watching a live run costs the new bytes rather
+ * than a re-read of the whole file.
+ */
+export async function readTaskOutputDelta(
+  path: string,
+  fromOffset: number,
+  maxBytes: number = MAX_DELTA_BYTES,
+): Promise<{ content: string; newOffset: number }> {
+  let handle: FileHandle | undefined;
+  try {
+    const size = (await stat(path)).size;
+    // A truncated or replaced file would otherwise leave the reader stuck past the end.
+    const start = fromOffset > size ? 0 : fromOffset;
+    const length = Math.min(size - start, maxBytes);
+    if (length <= 0) {
+      return { content: "", newOffset: start };
+    }
+
+    handle = await open(path, "r");
+    const buffer = Buffer.allocUnsafe(length);
+    const { bytesRead } = await handle.read(buffer, 0, length, start);
+    return { content: buffer.subarray(0, bytesRead).toString("utf8"), newOffset: start + bytesRead };
+  } catch {
+    // A run that has not written anything yet, or a transcript that was cleaned up.
+    return { content: "", newOffset: fromOffset };
+  } finally {
+    await handle?.close();
+  }
 }
 
 /**

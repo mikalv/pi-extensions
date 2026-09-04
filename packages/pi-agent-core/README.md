@@ -72,6 +72,7 @@ The extension exposes the `subagent` tool to pi:
 
 - `/sub:list` — List all discovered agents (project, global, Claude Code, bundled).
 - `/sub:peek [runId]` — Inspect live transcript, tool calls, and outputs of an active or completed run.
+- `/sub:view` (also `ctrl+alt+s`) — Switch between the main session and a subagent view: pick a run from the list, press `→` to watch its transcript live, type to steer it, `Esc` to come back. Steering from this view requires the `pi-rpc` runtime; other runtimes render read-only with the reason shown.
 - `/sub:steer <runId> <message>` — Send guidance/instructions into a running agent mid-execution. Delivered mid-run by the `pi-rpc` runtime; other runtimes cannot receive input once started, so queued messages are dropped when the run ends.
 - `/sub:abort <runId>` — Cancel an active subagent execution.
 - `/sub:history` — Display execution statistics and recent audit records.

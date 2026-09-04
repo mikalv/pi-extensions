@@ -22,6 +22,7 @@ import {
   ActiveWidgetController,
   openHistoryModal,
   openPeekModal,
+  openSubagentView,
   openWorkflowsView,
   renderSubagentToolCall,
   renderSubagentToolResult,
@@ -387,6 +388,19 @@ export default function piAgentCoreExtension(
     },
   });
 
+  // /sub:view
+  pi.registerCommand("sub:view", {
+    description: "Switch to the subagent view: pick a run, watch it live, and type to steer it",
+    handler: async (_args: string, ctx: any) => {
+      currentSessionContext = ctx;
+      await openSubagentView(
+        ctx,
+        () => controlPlane.getAllRuns(),
+        (runId, message) => controlPlane.steer(runId, message),
+      );
+    },
+  });
+
   // /sub:steer <id> <message>
   pi.registerCommand("sub:steer", {
     description: "Send a live steering message to a running subagent",
@@ -524,15 +538,14 @@ export default function piAgentCoreExtension(
   // Register explicit shortcut as primary binding
   if (typeof (pi as any).registerShortcut === "function") {
     (pi as any).registerShortcut("ctrl+alt+s", {
-      description: "Open subagents inspector overlay",
+      description: "Switch between the main session and a subagent view",
       handler: async (ctx: any) => {
         currentSessionContext = ctx;
-        const runs = controlPlane.getAllRuns();
-        if (runs.length > 0) {
-          await openHistoryModal(runs, ctx, getLiveRun);
-        } else {
-          ctx.ui?.notify?.("No subagent runs recorded yet.", "info");
-        }
+        await openSubagentView(
+          ctx,
+          () => controlPlane.getAllRuns(),
+          (runId, message) => controlPlane.steer(runId, message),
+        );
       },
     });
   }

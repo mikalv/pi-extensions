@@ -127,7 +127,7 @@ function panelFill(theme: any, text: string, width: number): string {
   return theme.bg("customMessageBg", padLine(text, width));
 }
 
-function panelBorder(theme: any, width: number, left: string, right: string): string {
+export function panelBorder(theme: any, width: number, left: string, right: string): string {
   return (
     theme.fg("border", left) +
     theme.bg("customMessageBg", "─".repeat(Math.max(0, width))) +
@@ -135,7 +135,7 @@ function panelBorder(theme: any, width: number, left: string, right: string): st
   );
 }
 
-function panelRow(theme: any, text: string, width: number): string {
+export function panelRow(theme: any, text: string, width: number): string {
   return theme.fg("border", "│") + panelFill(theme, text, width) + theme.fg("border", "│");
 }
 
