@@ -3,7 +3,7 @@ import {
   createClient,
   type Interceptor,
 } from "@connectrpc/connect";
-import { createGrpcTransport } from "@connectrpc/connect-node";
+import { createConnectTransport } from "@connectrpc/connect-node";
 import type {
   AgentClientMessage,
   AgentServerMessage,
@@ -112,11 +112,10 @@ class AgentService {
       return next(req);
     };
 
-    const transport = createGrpcTransport({
+    const transport = createConnectTransport({
       baseUrl,
       httpVersion: "2",
       interceptors: [authInterceptor],
-      defaultTimeoutMs: 10 * 60 * 1000,
     });
 
     this.client = createClient(AgentServiceDef, transport);
