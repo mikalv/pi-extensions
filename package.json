@@ -98,7 +98,8 @@
       "./packages/pi-project-setup/src/index.ts",
       "./packages/pi-mcp-adapter/index.ts",
       "./packages/pi-permission-system/src/index.ts",
-      "./packages/pi-theme-switcher/index.ts"
+      "./packages/pi-theme-switcher/index.ts",
+      "./packages/pi-instances/src/index.ts"
     ],
     "skills": [
       "./packages/mm-elixir/packages/extension/skills",

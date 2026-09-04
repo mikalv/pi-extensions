@@ -1,0 +1,125 @@
+#!/usr/bin/env node
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import fs from "node:fs";
+
+const execFileAsync = promisify(execFile);
+
+function parsePsOutput(stdout) {
+  const lines = stdout.split("\n");
+  const results = [];
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const parts = line.split(/\s+/);
+    if (parts.length < 5) continue;
+    const pid = Number.parseInt(parts[0], 10);
+    if (Number.isNaN(pid)) continue;
+    results.push({
+      pid,
+      tty: parts[1],
+      elapsed: parts[2],
+      ucomm: parts[3],
+      comm: parts[4],
+      args: parts.slice(5).join(" "),
+    });
+  }
+  return results;
+}
+
+function isPiProcess(proc) {
+  if (proc.comm === "pi" || proc.ucomm === "pi") return true;
+  if (proc.args === "pi" || proc.args.startsWith("pi ") || proc.args.startsWith("pi\t")) return true;
+  const lowerArgs = proc.args.toLowerCase();
+  if (lowerArgs.includes("grep") || lowerArgs.includes("lsof") || lowerArgs.includes("awk")) return false;
+  return /\b(?:bin\/pi|node\s+.*?\/pi|bun\s+.*?\/pi)\b/.test(proc.args);
+}
+
+function parseLsofCwdOutput(stdout) {
+  const map = new Map();
+  let currentPid = null;
+  for (const line of stdout.split("\n")) {
+    if (line.startsWith("p")) {
+      const parsed = Number.parseInt(line.slice(1), 10);
+      currentPid = Number.isNaN(parsed) ? null : parsed;
+    } else if (line.startsWith("n") && currentPid !== null) {
+      map.set(currentPid, line.slice(1));
+    }
+  }
+  return map;
+}
+
+async function resolveCwds(pids) {
+  const map = new Map();
+  if (pids.length === 0) return map;
+
+  if (process.platform === "linux") {
+    for (const pid of pids) {
+      try {
+        const link = fs.readlinkSync(`/proc/${pid}/cwd`);
+        map.set(pid, link);
+      } catch {
+        map.set(pid, "(ukjent)");
+      }
+    }
+    return map;
+  }
+
+  try {
+    const { stdout } = await execFileAsync("lsof", ["-a", "-p", pids.join(","), "-d", "cwd", "-Fn"]);
+    return parseLsofCwdOutput(stdout);
+  } catch {
+    for (const pid of pids) {
+      try {
+        const { stdout } = await execFileAsync("lsof", ["-a", "-p", String(pid), "-d", "cwd", "-Fn"]);
+        const singleMap = parseLsofCwdOutput(stdout);
+        const resolved = singleMap.get(pid);
+        if (resolved) map.set(pid, resolved);
+      } catch {}
+    }
+  }
+  return map;
+}
+
+async function main() {
+  try {
+    const { stdout: psStdout } = await execFileAsync("ps", [
+      "-A",
+      "-o",
+      "pid=,tty=,etime=,ucomm=,comm=,args=",
+    ]);
+    const procs = parsePsOutput(psStdout);
+    const piProcs = procs.filter(isPiProcess);
+
+    if (piProcs.length === 0) {
+      console.log("Ingen aktive Pi-instanser funnet.");
+      return;
+    }
+
+    const pids = piProcs.map((p) => p.pid);
+    const cwdMap = await resolveCwds(pids);
+
+    const instances = piProcs
+      .map((proc) => ({
+        pid: proc.pid,
+        tty: proc.tty,
+        elapsed: proc.elapsed,
+        cwd: cwdMap.get(proc.pid) || "(ukjent)",
+      }))
+      .sort((a, b) => a.pid - b.pid);
+
+    console.log("PID     TTY       ELAPSED      CWD");
+    console.log("─".repeat(70));
+    for (const inst of instances) {
+      const pidStr = String(inst.pid).padEnd(7);
+      const ttyStr = inst.tty.padEnd(9);
+      const timeStr = inst.elapsed.padEnd(12);
+      console.log(`${pidStr} ${ttyStr} ${timeStr} ${inst.cwd}`);
+    }
+  } catch (err) {
+    console.error("Feil ved inspeksjon av Pi-instanser:", err);
+    process.exit(1);
+  }
+}
+
+main();

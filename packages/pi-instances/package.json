@@ -1,0 +1,19 @@
+{
+  "name": "pi-instances",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Inspect and list all running Pi instances, their processes, and working directories.",
+  "bin": {
+    "pi-ps": "./bin/pi-ps"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-ai": ">=0.80.0",
+    "@earendil-works/pi-coding-agent": ">=0.80.0"
+  },
+  "pi": {
+    "extensions": [
+      "./src/index.ts"
+    ]
+  }
+}
