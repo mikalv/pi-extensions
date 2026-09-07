@@ -5,7 +5,7 @@ import {
   type RunRecord,
   createRunRecord,
 } from "../types.js";
-import { TaskOutputWriter, getTaskOutputPath } from "../observability/task-output.js";
+import { TaskOutputWriter, getTaskOutputPath, readTaskOutputDelta } from "../observability/task-output.js";
 import { buildSubagentEnv } from "./child-env.js";
 import type { AgentRunner, SpawnFunction, SpawnResult } from "./runner-interface.js";
 import { JsonLineStream, type ParsedStreamResult, StreamAggregator } from "./stream-aggregator.js";
@@ -121,6 +121,7 @@ export class SubprocessRunner implements AgentRunner {
       env?: Record<string, string>;
       signal?: AbortSignal;
       timeout?: number;
+      activityTimeout?: number;
       onStdout?: (chunk: string) => void;
     }
   ): Promise<SpawnResult> {
@@ -133,24 +134,39 @@ export class SubprocessRunner implements AgentRunner {
 
       let stdout = "";
       let stderr = "";
+      let lastActivityTime = Date.now();
 
       proc.stdout.on("data", (d) => {
+        lastActivityTime = Date.now();
         const chunk = d.toString();
         stdout += chunk;
         options?.onStdout?.(chunk);
       });
 
       proc.stderr.on("data", (d) => {
+        lastActivityTime = Date.now();
         stderr += d.toString();
       });
 
+      let cleanedUp = false;
+      const cleanupTimers = () => {
+        if (cleanedUp) return;
+        cleanedUp = true;
+        if (timeoutId) clearTimeout(timeoutId);
+        if (activityInterval) clearInterval(activityInterval);
+      };
+
       const onAbort = () => {
+        cleanupTimers();
         try {
           proc.kill("SIGTERM");
         } catch {
           // ignore
         }
-        reject(new DOMException("Execution was aborted", "AbortError"));
+        const abortErr = new DOMException("Execution was aborted", "AbortError");
+        (abortErr as any).stdout = stdout;
+        (abortErr as any).stderr = stderr;
+        reject(abortErr);
       };
 
       if (options?.signal) {
@@ -164,22 +180,52 @@ export class SubprocessRunner implements AgentRunner {
       let timeoutId: NodeJS.Timeout | undefined;
       if (options?.timeout && options.timeout > 0) {
         timeoutId = setTimeout(() => {
+          cleanupTimers();
           try {
             proc.kill("SIGKILL");
           } catch {
             // ignore
           }
-          reject(new Error(`Execution timed out after ${options.timeout}ms`));
+          const timeoutErr = new Error(`Execution timed out after ${options.timeout}ms`);
+          (timeoutErr as any).stdout = stdout;
+          (timeoutErr as any).stderr = stderr;
+          reject(timeoutErr);
         }, options.timeout);
       }
 
+      // Default 5-minute silence/stall timeout (300,000ms) to detect frozen LLM streams
+      const activityTimeout = options?.activityTimeout ?? 300_000;
+      let activityInterval: NodeJS.Timeout | undefined;
+      if (activityTimeout > 0) {
+        activityInterval = setInterval(() => {
+          const silenceMs = Date.now() - lastActivityTime;
+          if (silenceMs >= activityTimeout) {
+            cleanupTimers();
+            try {
+              proc.kill("SIGKILL");
+            } catch {
+              // ignore
+            }
+            const stallErr = new Error(
+              `Subagent process stalled (no output for ${Math.round(silenceMs / 1000)}s; total runtime timeout ${options?.timeout ?? 0}ms)`
+            );
+            (stallErr as any).stdout = stdout;
+            (stallErr as any).stderr = stderr;
+            reject(stallErr);
+          }
+        }, 5000);
+        activityInterval.unref?.();
+      }
+
       proc.on("error", (err) => {
-        if (timeoutId) clearTimeout(timeoutId);
+        cleanupTimers();
+        (err as any).stdout = stdout;
+        (err as any).stderr = stderr;
         reject(err);
       });
 
       proc.on("close", (code) => {
-        if (timeoutId) clearTimeout(timeoutId);
+        cleanupTimers();
         if (options?.signal) {
           options.signal.removeEventListener("abort", onAbort);
         }
@@ -281,6 +327,31 @@ export class SubprocessRunner implements AgentRunner {
       record.state = "DONE";
       record.completedAt = Date.now();
       record.durationMs = record.completedAt - record.startedAt;
+
+      // Preserve and parse any partial transcript emitted prior to the failure/timeout
+      let partialStdout = (err as any)?.stdout;
+      if (!partialStdout && output.path) {
+        try {
+          await output.flush();
+          const delta = await readTaskOutputDelta(output.path, 0);
+          partialStdout = delta.content;
+        } catch {
+          // best-effort
+        }
+      }
+
+      if (partialStdout && typeof partialStdout === "string") {
+        try {
+          const parsed = this.parseStreamOutput(partialStdout);
+          record.output = parsed.output;
+          record.turns = parsed.turns;
+          record.tokens = parsed.tokens;
+          record.toolCalls = parsed.toolCalls;
+          record.verdict = parsed.verdict;
+        } catch {
+          // best-effort
+        }
+      }
 
       const isAbort =
         (err instanceof DOMException && err.name === "AbortError") ||

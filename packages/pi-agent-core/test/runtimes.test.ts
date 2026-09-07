@@ -460,6 +460,37 @@ describe("Pluggable Runtime Adapters", () => {
 
       expect(record.error).toBe("Subprocess exited with code 3: the child gave up");
     });
+
+    it("recovers partial turns, tool calls, and tokens when execution times out", async () => {
+      const partialJsonl = [
+        JSON.stringify({ type: "turn_start", turn: 1 }),
+        JSON.stringify({ type: "tool_execution_start", toolCallId: "c1", toolName: "read" }),
+        JSON.stringify({
+          type: "message_end",
+          message: { role: "assistant", usage: { input: 1200, output: 80 } },
+        }),
+        JSON.stringify({ type: "turn_start", turn: 2 }),
+      ].join("\n");
+
+      const runner = new SubprocessRunner({
+        spawnFn: async (_cmd, _args, opts) => {
+          opts?.onStdout?.(partialJsonl);
+          const err = new Error("Execution timed out after 1200000ms");
+          (err as any).stdout = partialJsonl;
+          throw err;
+        },
+      });
+
+      const record = await runner.execute(baseAgent, baseOptions);
+
+      expect(record.status).toBe("failed");
+      expect(record.error).toContain("timed out after 1200000ms");
+      expect(record.turns).toBe(2);
+      expect(record.toolCalls?.length).toBe(1);
+      expect(record.toolCalls?.[0]?.tool).toBe("read");
+      expect(record.tokens?.input).toBe(1200);
+      expect(record.tokens?.output).toBe(80);
+    });
   });
 
   describe("External CLI Runners (Claude, Codex, Gemini, Copilot)", () => {
