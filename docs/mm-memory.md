@@ -10,7 +10,7 @@
 - `memory_recall`: Semantic recall from Prism LTM (scopable to memories or past sessions).
 - `memory_sessions`: Search past conversation session summaries.
 - `memory_mine`: Ingest project files and directories into the Prism database.
-- `memory_forget`: Delete a memory document from Prism by matching text.
+- `memory_forget`: Delete a memory document from Prism by exact ID or matching text.
 - `memory_assess`: Evaluate knowledge coverage and confidence for a topic across wiki, Prism, and recorded gaps.
 - `memory_gap`: Record a known knowledge gap (stored in `~/.pi/agent/mm-knowledge-gaps.md`).
 

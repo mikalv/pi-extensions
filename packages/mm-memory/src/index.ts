@@ -19,6 +19,7 @@ import {
 	recordKnowledgeGap,
 } from "./metacognition.js";
 import { minePath } from "./mine.js";
+import { forgetMemory } from "./forget.js";
 import { escapePrismQuery, PrismApiError, PrismClient, truncateJson } from "./prism-client.js";
 
 function formatError(error: unknown): string {
@@ -85,7 +86,7 @@ export default function mmMemory(pi: ExtensionAPI): void {
 				{ value: "mine ", description: "Mine docs/decisions from path into LTM" },
 				{ value: "assess ", description: "Estimate knowledge coverage for topic" },
 				{ value: "gap ", description: "Record a known missing fact or question" },
-				{ value: "forget ", description: "Delete a memory by matching text" },
+				{ value: "forget ", description: "Delete a memory by id or text" },
 				{ value: "checkpoint", description: "Force a session summary checkpoint now" },
 				{ value: "inject", description: "Preview the auto-injected recall block" },
 				{ value: "sync", description: "Toggle ambient session sync (now: on)" },
@@ -228,40 +229,55 @@ export default function mmMemory(pi: ExtensionAPI): void {
 				}
 
 				if (verb === "forget") {
-					const text = rest.join(" ").trim();
-					if (!text) {
-						ctx.ui.notify("Usage: /memory forget <text> — delete a memory by matching text", "error");
-						return;
-					}
-					const config = loadMemoryConfig(ctx.cwd);
-					const currentProvider = ctx.model?.provider;
-					const access = isProviderAllowed(currentProvider, config);
-					if (!access.allowed) {
-						ctx.ui.notify(`[LTM Governance] ${access.reason}`, "error");
+					const arg = rest.join(" ").trim();
+					if (!arg) {
+						ctx.ui.notify("Usage: /memory forget <id|text> [--project <slug>] [--scope memories|sessions]", "error");
 						return;
 					}
 
-					const collection = resolveCollection(config, "memories");
-					const client = new PrismClient(config.connection);
-					const escapedQuery = escapePrismQuery(text);
-					let searchResult: unknown;
-					try {
-						searchResult = await client.search(collection, { query: escapedQuery, limit: 1 });
-					} catch (searchError) {
-						ctx.ui.notify(`Search failed for "${text}": ${formatError(searchError)}`, "error");
-						return;
+					let id: string | undefined;
+					let text: string | undefined;
+					let project: string | undefined;
+					let scope: "memories" | "sessions" | undefined;
+
+					const tokens = rest.slice();
+					const cleanTokens: string[] = [];
+					for (let i = 0; i < tokens.length; i++) {
+						const token = tokens[i];
+						if (token === "--id" && i + 1 < tokens.length) {
+							id = tokens[++i];
+						} else if (token === "--project" && i + 1 < tokens.length) {
+							project = tokens[++i];
+						} else if (token === "--scope" && i + 1 < tokens.length) {
+							const s = tokens[++i];
+							if (s === "memories" || s === "sessions") scope = s;
+						} else {
+							cleanTokens.push(token);
+						}
 					}
-					const hits = normalizeRecallHits(searchResult, 1);
-					if (hits.length === 0) {
-						ctx.ui.notify(`No memory found matching: "${text}"`, "warning");
-						return;
+
+					const remaining = cleanTokens.join(" ").trim();
+					if (!id && remaining) {
+						if (remaining.startsWith("ltm_") && !remaining.includes(" ")) {
+							id = remaining;
+						} else {
+							text = remaining;
+						}
 					}
-					const hit = hits[0];
-					await client.deleteDocument(collection, hit.id);
-					ctx.ui.notify(
-						`Forgot: "${hit.text.slice(0, 120)}${hit.text.length > 120 ? "..." : ""}" (id: ${hit.id})`,
-						"info",
+
+					const result = await forgetMemory(
+						{ id, text, project, scope },
+						{ cwd: ctx.cwd, currentProvider: ctx.model?.provider },
 					);
+
+					if (result.success) {
+						ctx.ui.notify(
+							`Forgot: "${(result.text ?? "").slice(0, 120)}${(result.text ?? "").length > 120 ? "..." : ""}" (id: ${result.id})`,
+							"info",
+						);
+					} else {
+						ctx.ui.notify(`Failed to forget: ${result.error}`, "error");
+					}
 					return;
 				}
 
@@ -479,75 +495,65 @@ export default function mmMemory(pi: ExtensionAPI): void {
 		name: "memory_forget",
 		label: "Forget (Prism LTM)",
 		description:
-			"Delete a memory from Prism LTM. Searches for the text first, then deletes the top hit. Use when a memory was stored in error or is no longer valid. Requires exact-ish text to identify the memory.",
+			"Delete a memory from Prism LTM. Deletes by exact document 'id' (preferred and safest), or searches by 'text'. Use 'project' to scope text search and prevent deleting memories from other projects. If 'id' is provided, it directly verifies and deletes that document.",
 		parameters: Type.Object({
-			text: Type.String({ description: "Memory text to search for and delete" }),
+			id: Type.Optional(
+				Type.String({
+					description:
+						"Exact document ID to delete (e.g. ltm_acd2289a...). PREFERRED: Use id whenever known to prevent deleting the wrong memory.",
+				}),
+			),
+			text: Type.Optional(
+				Type.String({
+					description:
+						"Memory text to search for and delete (fallback if id is not known). If text looks like a document id (ltm_...), it will be deleted by ID.",
+				}),
+			),
+			project: Type.Optional(
+				Type.String({
+					description:
+						"Project slug to scope the search or verify the document belongs to. Strongly recommended with 'text' to prevent cross-project deletions.",
+				}),
+			),
 			scope: Type.Optional(StringEnum(["memories", "sessions"] as const)),
 		}),
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-			const config = loadMemoryConfig(ctx.cwd);
-			const currentProvider = ctx.model?.provider;
-			const access = isProviderAllowed(currentProvider, config);
-			if (!access.allowed) {
+			const result = await forgetMemory(
+				{
+					id: params.id,
+					text: params.text,
+					project: params.project,
+					scope: params.scope,
+				},
+				{
+					cwd: ctx.cwd,
+					currentProvider: ctx.model?.provider,
+				},
+			);
+
+			if (!result.success) {
 				return {
-					content: [{ type: "text", text: `[LTM Data Governance] ${access.reason}` }],
-					details: { success: false, error: access.reason },
+					content: [{ type: "text", text: result.error ?? "Failed to delete memory" }],
+					details: { success: false, error: result.error, id: result.id },
 				};
 			}
 
-			const collection = resolveCollection(config, params.scope ?? "memories");
-			const client = new PrismClient(config.connection);
-			const escapedQuery = escapePrismQuery(params.text);
-
-			let searchResult: unknown;
-			try {
-				searchResult = await client.search(collection, {
-					query: escapedQuery,
-					limit: 1,
-				});
-			} catch (searchError) {
-				return {
-					content: [
-						{
-							type: "text",
-							text: `Search error while finding memory to delete: ${formatError(searchError)}`,
-						},
-					],
-					details: { success: false, error: formatError(searchError) },
-				};
-			}
-
-			const hits = normalizeRecallHits(searchResult, 1);
-			if (hits.length === 0) {
-				return {
-					content: [{ type: "text", text: `No memory found matching: "${params.text}"` }],
-					details: { success: false, error: "not_found" },
-				};
-			}
-
-			const hit = hits[0];
-			try {
-				const deleted = await client.deleteDocument(collection, hit.id);
-				return {
-					content: [
-						{
-							type: "text",
-							text: `Forgot: "${hit.text.slice(0, 120)}${hit.text.length > 120 ? "..." : ""}" (id: ${hit.id})`,
-						},
-					],
-					details: { success: true, id: hit.id, collection, deleted },
-				};
-			} catch (deleteError) {
-				return {
-					content: [
-						{
-							type: "text",
-							text: `Failed to delete memory (id: ${hit.id}): ${formatError(deleteError)}`,
-						},
-					],
-					details: { success: false, error: formatError(deleteError), id: hit.id },
-				};
-			}
+			const preview = (result.text ?? "").slice(0, 120);
+			const ellipsis = (result.text ?? "").length > 120 ? "..." : "";
+			return {
+				content: [
+					{
+						type: "text",
+						text: `Forgot: "${preview}${ellipsis}" (id: ${result.id})`,
+					},
+				],
+				details: {
+					success: true,
+					id: result.id,
+					collection: result.collection,
+					deleted: result.deleted,
+				},
+			};
 		},
 	});
 

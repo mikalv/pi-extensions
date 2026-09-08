@@ -85,7 +85,7 @@ Global config at `~/.pi/agent/mm-memory.json` (with project-level override suppo
 | --- | --- |
 | `/memory status` | Config, security policy, and Prism health |
 | `/memory remember\|recall\|mine` | Write / search / ingest |
-| `/memory forget <text>` | Delete a memory by matching text |
+| `/memory forget <id\|text>` | Delete a memory by exact id or text search |
 | `/memory inject on\|off` | Start inject (default off) |
 | `/memory checkpoint on\|off` | Precompact checkpoint (default on) |
 | `/memory sync on\|off` | Ambient session sync (default on) |
@@ -93,7 +93,7 @@ Global config at `~/.pi/agent/mm-memory.json` (with project-level override suppo
 | `memory_recall` | Scoped semantic recall |
 | `memory_sessions` | Search past session summaries |
 | `memory_mine` | Ingest files into Prism |
-| `memory_forget` | Delete memory document from Prism |
+| `memory_forget` | Delete memory document from Prism by id or text |
 | `/memory assess` / `memory_assess` | Coverage confidence (wiki + Prism + gaps) |
 | `/memory gap` / `memory_gap` | Record a known knowledge gap |
 

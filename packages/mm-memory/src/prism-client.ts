@@ -46,6 +46,13 @@ export class PrismClient {
 		);
 	}
 
+	async getDocument(collection: string, id: string): Promise<unknown> {
+		return this.request(
+			"GET",
+			`/collections/${encodeURIComponent(collection)}/documents/${encodeURIComponent(id)}`,
+		);
+	}
+
 	async deleteDocument(collection: string, id: string): Promise<unknown> {
 		return this.request(
 			"DELETE",
