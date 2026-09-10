@@ -1,3 +1,9 @@
+/**
+ * Cross-platform clipboard read/write using child_process.
+ * Detection order: xclip → xsel → pbcopy/pbpaste → clip/powershell.
+ * Caches detected command on first use.
+ */
+
 import { execSync } from "node:child_process";
 
 export interface ClipboardResult {
@@ -8,9 +14,12 @@ export interface ClipboardResult {
 
 type ClipboardTool = "xclip" | "xsel" | "pbcopy" | "clip" | "powershell" | null;
 
-let cachedTool: ClipboardTool | undefined;
+let cachedTool: ClipboardTool | undefined; // undefined = not yet detected
 
-function detectClipboard(): ClipboardTool {
+/**
+ * Detect available clipboard command. Caches result.
+ */
+export function detectClipboard(): ClipboardTool {
   if (cachedTool !== undefined) return cachedTool;
 
   const tools: Array<{ name: ClipboardTool; test: string }> = [
@@ -27,7 +36,7 @@ function detectClipboard(): ClipboardTool {
       cachedTool = tool.name;
       return cachedTool;
     } catch {
-      // try next tool
+      // Try next tool
     }
   }
 
@@ -35,6 +44,9 @@ function detectClipboard(): ClipboardTool {
   return null;
 }
 
+/**
+ * Copy text to system clipboard.
+ */
 export function copyToClipboard(text: string): ClipboardResult {
   const tool = detectClipboard();
   if (!tool) return { ok: false, reason: "clipboard unavailable" };
@@ -61,4 +73,47 @@ export function copyToClipboard(text: string): ClipboardResult {
   } catch {
     return { ok: false, reason: "clipboard write failed" };
   }
+}
+
+/**
+ * Read text from system clipboard.
+ */
+export function pasteFromClipboard(): ClipboardResult {
+  const tool = detectClipboard();
+  if (!tool) return { ok: false, reason: "clipboard unavailable" };
+
+  try {
+    let text: string;
+    switch (tool) {
+      case "xclip":
+        text = execSync("xclip -selection clipboard -o", { encoding: "utf-8", timeout: 2000 }).trimEnd();
+        break;
+      case "xsel":
+        text = execSync("xsel --clipboard --output", { encoding: "utf-8", timeout: 2000 }).trimEnd();
+        break;
+      case "pbcopy":
+        // pbcopy is write-only; use pbpaste for reading
+        text = execSync("pbpaste", { encoding: "utf-8", timeout: 2000 }).trimEnd();
+        break;
+      case "clip":
+        // clip is write-only on Windows; use powershell for reading
+        text = execSync("powershell -command Get-Clipboard", { encoding: "utf-8", timeout: 2000 }).trimEnd();
+        break;
+      case "powershell":
+        text = execSync("powershell -command Get-Clipboard", { encoding: "utf-8", timeout: 2000 }).trimEnd();
+        break;
+      default:
+        return { ok: false, reason: "clipboard unavailable" };
+    }
+    return { ok: true, text };
+  } catch {
+    return { ok: false, reason: "clipboard read failed" };
+  }
+}
+
+/**
+ * Reset cached tool detection (for testing).
+ */
+export function resetClipboardCache(): void {
+  cachedTool = undefined;
 }

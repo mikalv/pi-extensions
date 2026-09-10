@@ -1,3 +1,10 @@
+/**
+ * Register store with JSON file persistence.
+ * 10 numbered registers (0-9) + 1 stash register (S).
+ * File: .unipi/config/input-shortcuts.json
+ * Atomic writes (write to .tmp then rename).
+ */
+
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { RegisterData } from "./types.ts";
@@ -17,23 +24,27 @@ export class RegisterStore {
     this.filePath = baseDir ? join(baseDir, REGISTERS_FILE) : REGISTERS_FILE;
   }
 
+  /** Get the stash register contents. */
   getStash(): string {
     this.ensureLoaded();
     return this.data!.stash;
   }
 
+  /** Set the stash register contents and persist. */
   setStash(text: string): void {
     this.ensureLoaded();
     this.data!.stash = text;
     this.save();
   }
 
+  /** Get a numbered register (0-9). */
   getRegister(index: number): string {
     if (index < 0 || index > 9) return "";
     this.ensureLoaded();
     return this.data!.registers[index] ?? "";
   }
 
+  /** Set a numbered register (0-9) and persist. */
   setRegister(index: number, text: string): void {
     if (index < 0 || index > 9) return;
     this.ensureLoaded();
@@ -41,6 +52,7 @@ export class RegisterStore {
     this.save();
   }
 
+  /** Lazy load from disk on first access. */
   private ensureLoaded(): void {
     if (this.loaded) return;
     this.loaded = true;
@@ -63,6 +75,7 @@ export class RegisterStore {
     }
   }
 
+  /** Atomic write: write to .tmp then rename. */
   private save(): void {
     try {
       const dir = dirname(this.filePath);
@@ -73,7 +86,7 @@ export class RegisterStore {
       writeFileSync(tmpPath, JSON.stringify(this.data, null, 2), "utf-8");
       renameSync(tmpPath, this.filePath);
     } catch {
-      // best effort
+      // Silent fail — register persistence is best-effort
     }
   }
 }

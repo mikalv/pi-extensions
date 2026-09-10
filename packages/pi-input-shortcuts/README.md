@@ -1,4 +1,4 @@
-# pi-input-shortcuts
+# @pi-unipi/input-shortcuts
 
 Keyboard shortcuts for Pi's input box. Stash and restore text, undo/redo, clipboard operations, thinking level toggle, and tab insertion — all via a vim-style chord overlay triggered by `ALT+S`.
 
