@@ -38,7 +38,7 @@ export function renderMenuBorder(theme: MenuTheme, width: number): string {
 	return theme.bold(theme.fg("borderAccent", "━".repeat(Math.max(1, width))));
 }
 
-export function renderMenuFrame(theme: MenuTheme, lines: string[], width: number): string[] {
+export function renderMenuFrame(theme: MenuTheme, lines: readonly string[], width: number): string[] {
 	if (width <= 1) return [truncateToWidth(renderMenuBorder(theme, 1), Math.max(0, width), "")];
 	const innerWidth = width - 2;
 	const border = (text: string) => theme.bold(theme.fg("borderAccent", text));

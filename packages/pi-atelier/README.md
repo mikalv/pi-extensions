@@ -46,7 +46,7 @@ Pi Atelier has one visual palette. Selecting a light, dark, or custom Pi theme d
 
 ## Requirements
 
-- Pi `0.80.7` or newer
+- Pi `1.10.0` or newer
 - Node.js `22.19.0` or newer
 - Interactive TUI mode
 

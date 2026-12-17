@@ -1,5 +1,5 @@
-import { matchesKey } from "@earendil-works/pi-tui";
-import type { OverlayOptions, TUI } from "@earendil-works/pi-tui";
+import { HStack, matchesKey } from "@earendil-works/pi-tui";
+import type { Component, OverlayOptions, TUI } from "@earendil-works/pi-tui";
 
 const ENABLE_MOUSE = "\u001b[?1002h\u001b[?1006h";
 const DISABLE_MOUSE = "\u001b[?1006l\u001b[?1002l";
@@ -30,6 +30,40 @@ export const MIN_MAIN_WIDTH = 64;
 
 type RenderFunction = TUI["render"];
 
+/**
+ * A fullscreen TUI that renders through the viewport layout engine
+ * (`setLayoutRoot` + per-frame layout) instead of `TUI.render(width)`.
+ */
+type ViewportLayoutTui = TUI & {
+	setLayoutRoot(component: Component | undefined): void;
+};
+
+const asViewportLayoutTui = (candidate: TUI | undefined): ViewportLayoutTui | undefined => {
+	if (!candidate) return undefined;
+	const maybe = candidate as TUI & { mode?: unknown; setLayoutRoot?: unknown };
+	if (maybe.mode !== "fullscreen" || typeof maybe.setLayoutRoot !== "function") return undefined;
+	return candidate as ViewportLayoutTui;
+};
+
+/** Read the layout root pi mounted on a fullscreen TUI (public at runtime, private in types). */
+const readLayoutRoot = (tui: ViewportLayoutTui): Component | undefined => {
+	const root = (tui as TUI & { layoutRoot?: unknown }).layoutRoot;
+	return typeof (root as Component | undefined)?.render === "function" ? (root as Component) : undefined;
+};
+
+/**
+ * Spacer whose measured width reserves the docked sidebar's columns inside a fullscreen
+ * layout root. The viewport layout engine re-measures this component every frame, so
+ * terminal resizes, drag resizes, and show/hide all apply on the next render.
+ */
+const createReservedColumns = (getReservedWidth: () => number): Component => ({
+	render: () => {
+		const columns = Math.max(0, Math.trunc(getReservedWidth()));
+		return columns > 0 ? [" ".repeat(columns)] : [];
+	},
+	invalidate: () => undefined,
+});
+
 export interface SplitPaneControllerOptions {
 	defaultSidebarWidth?: number;
 	minSidebarWidth?: number;
@@ -58,12 +92,6 @@ export interface SplitPaneController {
 	dispose(): void;
 }
 
-const finiteInteger = (value: number, fallback: number): number =>
-	Number.isFinite(value) ? Math.trunc(value) : fallback;
-
-const clamp = (value: number, minimum: number, maximum: number): number =>
-	Math.min(maximum, Math.max(minimum, value));
-
 export function createSplitPaneController(options: SplitPaneControllerOptions = {}): SplitPaneController {
 	const minimumSidebar = Math.max(
 		1,
@@ -82,6 +110,10 @@ export function createSplitPaneController(options: SplitPaneControllerOptions = 
 	let tui: TUI | undefined;
 	let originalRender: RenderFunction | undefined;
 	let wrappedRender: RenderFunction | undefined;
+	let viewportTui: ViewportLayoutTui | undefined;
+	let reservedRoot: Component | undefined;
+	let reservedColumns: Component | undefined;
+	let hostLayout: HStack | undefined;
 	let enabled = false;
 	let disposed = false;
 	let resizing = false;
@@ -152,27 +184,88 @@ export function createSplitPaneController(options: SplitPaneControllerOptions = 
 		sidebarWidth = clamp(sidebarWidth, minimumSidebar, Math.max(minimumSidebar, effectiveMax));
 	};
 
+	const restoreClassicRender = () => {
+		if (tui && originalRender && tui.render === wrappedRender) {
+			tui.render = originalRender;
+		}
+		originalRender = undefined;
+		wrappedRender = undefined;
+	};
+
+	const restoreViewportLayout = () => {
+		const viewport = viewportTui;
+		const host = hostLayout;
+		const root = reservedRoot;
+		viewportTui = undefined;
+		reservedRoot = undefined;
+		reservedColumns = undefined;
+		hostLayout = undefined;
+		if (!viewport || !host) return;
+		// Restore the root pi mounted unless it was replaced after a remount.
+		if (readLayoutRoot(viewport) === host) {
+			safely(() => viewport.setLayoutRoot(root));
+		}
+	};
+
 	const attach = (nextTui: TUI) => {
 		if (disposed) throw new Error("Cannot attach a disposed split pane");
 		if (tui === nextTui) return;
-		if (tui) throw new Error("Split pane is already attached to another TUI");
+		if (tui) {
+			// Tolerate a recreated TUI (for example after a tui-mode switch) instead of
+			// refusing to attach again.
+			stopResize(true);
+			restoreClassicRender();
+			restoreViewportLayout();
+			tui = undefined;
+		}
 		tui = nextTui;
-		originalRender = nextTui.render;
-		const previousRender = nextTui.render;
-		wrappedRender = function (this: TUI, terminalWidth: number): string[] {
-			reconcileResizeWidth(terminalWidth);
-			const reserved = effectiveSidebarWidth(terminalWidth);
-			syncOverlayWidth(terminalWidth);
-			try {
-				return previousRender.call(nextTui, terminalWidth - reserved);
-			} catch (error) {
-				stopResize(true);
-				enabled = false;
-				safely(() => options.onError?.(error));
-				return previousRender.call(nextTui, terminalWidth);
+		const viewport = asViewportLayoutTui(nextTui);
+		if (viewport) {
+			const root = readLayoutRoot(viewport);
+			if (!root) {
+				// Fullscreen TUI without a mounted layout root: the sidebar overlay still
+				// renders, but no columns can be reserved underneath it.
+				options.onWarning?.("Pi Atelier could not reserve sidebar columns: no layout root is mounted");
+				requestRender();
+				return;
 			}
-		};
-		nextTui.render = wrappedRender;
+			const columns = createReservedColumns(() => effectiveSidebarWidth(tui?.terminal.columns ?? 0));
+			const nextHost = new HStack(
+				[
+					{ component: root, basis: 0, grow: 1, shrink: 1, minSize: 1 },
+					{ component: columns, basis: "auto" },
+				],
+				{ gap: 0 },
+			);
+			try {
+				viewport.setLayoutRoot(nextHost);
+			} catch (error) {
+				options.onError?.(error);
+				requestRender();
+				return;
+			}
+			viewportTui = viewport;
+			reservedRoot = root;
+			reservedColumns = columns;
+			hostLayout = nextHost;
+		} else {
+			originalRender = nextTui.render;
+			const previousRender = nextTui.render;
+			wrappedRender = function (this: TUI, terminalWidth: number): readonly string[] {
+				reconcileResizeWidth(terminalWidth);
+				const reserved = effectiveSidebarWidth(terminalWidth);
+				syncOverlayWidth(terminalWidth);
+				try {
+					return previousRender.call(nextTui, terminalWidth - reserved);
+				} catch (error) {
+					stopResize(true);
+					enabled = false;
+					safely(() => options.onError?.(error));
+					return previousRender.call(nextTui, terminalWidth);
+				}
+			};
+			nextTui.render = wrappedRender;
+		}
 		requestRender();
 	};
 
@@ -290,12 +383,17 @@ export function createSplitPaneController(options: SplitPaneControllerOptions = 
 			stopResize(true);
 			disposed = true;
 			enabled = false;
-			if (tui && originalRender && tui.render === wrappedRender) tui.render = originalRender;
+			restoreClassicRender();
+			restoreViewportLayout();
 			tui?.requestRender();
 			tui = undefined;
-			originalRender = undefined;
-			wrappedRender = undefined;
 		},
 	};
 	return controller;
 }
+
+const finiteInteger = (value: number, fallback: number): number =>
+	Number.isFinite(value) ? Math.trunc(value) : fallback;
+
+const clamp = (value: number, minimum: number, maximum: number): number =>
+	Math.min(maximum, Math.max(minimum, value));

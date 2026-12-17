@@ -113,7 +113,7 @@ function activeActivity(): RunActivitySnapshot {
 	};
 }
 
-function contentRows(lines: string[]) {
+function contentRows(lines: readonly string[]) {
 	return lines.map((line) => {
 		const row = stripAnsi(line).slice(2).trimEnd();
 		const title = row.match(/^╭─ [✦✧] ([A-Z]+) ─*╮$/)?.[1];
@@ -1549,7 +1549,7 @@ describe("sidebar component and overlay", () => {
 		expect(tui.render(120)).toEqual(["main:120"]);
 	});
 
-	it("aborts overlay activation when a replacement TUI cannot attach", async () => {
+	it("softly rebinds when a replacement TUI appears instead of aborting", async () => {
 		vi.useFakeTimers();
 		const firstTui = fakeTui();
 		const replacementTui = fakeTui();
@@ -1583,15 +1583,12 @@ describe("sidebar component and overlay", () => {
 		controller.show();
 		await flushOverlay();
 
-		expect(onError).toHaveBeenCalledWith(
-			expect.objectContaining({ message: expect.stringContaining("another TUI") }),
-		);
-		expect(controller.isVisible()).toBe(false);
-		expect(doneCallbacks[1]).toHaveBeenCalledOnce();
-		expect(handles[1]?.hide).toHaveBeenCalledOnce();
-		expect(vi.getTimerCount()).toBe(0);
+		expect(controller.isVisible()).toBe(true);
+		expect(doneCallbacks[0]).toHaveBeenCalledOnce();
+		expect(vi.getTimerCount()).toBe(1);
+		// The pane rebinds to the replacement TUI and reserves its columns there.
 		expect(firstTui.render(120)).toEqual(["main:120"]);
-		expect(replacementTui.render(120)).toEqual(["main:120"]);
+		expect(replacementTui.render(120)).toEqual([`main:${120 - DEFAULT_SIDEBAR_WIDTH}`]);
 	});
 
 	it("reports unsupported modes without enabling the sidebar", () => {

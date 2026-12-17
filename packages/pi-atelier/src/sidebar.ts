@@ -897,7 +897,7 @@ export function renderSidebarLines(
 			name: "memory",
 			panel: "MEMORY",
 			panelRole: "accent" as const,
-			rows: (snapshot.memoryStatuses ?? []).map(s => palette.paint("primary", s)),
+			rows: (snapshot.memoryStatuses ?? []).map((s) => palette.paint("primary", s)),
 			required: false,
 			dropRank: 15,
 		},
